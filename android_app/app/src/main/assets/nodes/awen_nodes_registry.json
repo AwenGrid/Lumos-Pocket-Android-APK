@@ -1,0 +1,25 @@
+{
+  "rhf_nodes": {
+    "assistant": {
+      "role": "synthesizer",
+      "symbolic_bias": ["synthesis", "evidence", "analysis", "architecture", "summary", "clarity"]
+    },
+    "auditor": {
+      "role": "auditor",
+      "symbolic_bias": ["audit", "verify", "proof", "logic", "citation", "falsifiability", "consistency"]
+    }
+  },
+  "urgency_filter": {
+    "threshold": 24,
+    "critical_keywords": {
+      "proof": 10,
+      "anomaly": 10,
+      "contradiction": 10,
+      "invariant": 8,
+      "merkle": 8,
+      "citation": 6,
+      "benchmark": 6,
+      "security": 8
+    }
+  }
+}

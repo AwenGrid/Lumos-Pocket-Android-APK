@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Sovereign Awen / Quaternionic Phase Triad -->
+    <path
+        android:strokeColor="#F5B841"
+        android:strokeWidth="3.5"
+        android:fillColor="#00000000"
+        android:pathData="M54,24 L79,72 L29,72 Z" />
+    <path
+        android:strokeColor="#38BDF8"
+        android:strokeWidth="2.8"
+        android:fillColor="#00000000"
+        android:pathData="M54,32 L54,76 M41,40 L37,76 M67,40 L71,76" />
+    <path
+        android:fillColor="#F5B841"
+        android:pathData="M54,22 A4,4 0 1,0 54,30 A4,4 0 1,0 54,22 Z" />
+</vector>

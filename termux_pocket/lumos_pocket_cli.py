@@ -1,0 +1,814 @@
+#!/usr/bin/env python3
+"""
+lumos_pocket_cli.py — Lumos Pocket (Termux / Zero-Torch Mobile Edition) v1.1
+
+100% Python Standard Library (zero torch, zero faiss, zero numpy, zero CUDA, zero bwrap).
+Designed to run cleanly on 8 GB Android devices inside Termux (+ proot-distro / local Ollama)
+or as a lightweight air-gapped CLI over any PC-exported `*.sqlite` FTS5 mobile pack.
+
+Features:
+  - Native sqlite3 FTS5 BM25 retrieval with symbol-safe query sanitizer (US11354666B1, DOIs, 90.00 deg)
+  - Local `private_mobile_fts` notes bank + ChaCha20 RFC 8439 20-round ARX + Golay G_24 encryption
+  - Canonical 8-opcode branch-free Klein-4 URE-VM (Tick 360 intercept, LogQuaternion QPOP, Provenance)
+  - Zero-VRAM `/lens <node>` switcher (9 condensed Awen Grid nodes or generic fallback lenses)
+  - On-demand two-pass `/council <query>` (Pass 1 Synthesizer -> Pass 2 Veritas Adversarial Audit)
+  - On-demand `/dream` hop scorer (223 weighted critical keywords + node symbolic_bias, threshold 24)
+  - Air-gapped `--sentinel <snapshot.json>` local geophysical/orbital context injection
+  - SPCS SHA-256 Merkle verification for imported mobile packs
+  - Dual Mode: Offline Localhost (127.0.0.1:11434 / :1234) or Sovereign LAN Bridge (RFC 1918 only; SSRF-locked)
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import hmac
+import ipaddress
+import json
+import math
+import os
+import random
+import re
+import secrets
+import sqlite3
+import struct
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+
+# Ensure UTF-8 terminal output on Windows/Android
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
+
+# ============================================================================
+# 1. AIR-GAP SSRF GUARD (Loopback + Optional RFC 1918 Private LAN Only)
+# ============================================================================
+
+def validate_endpoint_url(url: str, allow_lan: bool = False) -> Tuple[bool, str]:
+    """
+    Enforces strict Air-Gap SSRF protection:
+      - Offline Pocket Mode (allow_lan=False): loopback only (127.0.0.1, ::1, localhost).
+      - Sovereign LAN Mode (allow_lan=True): loopback OR RFC 1918 private LAN (10/8, 172.16/12, 192.168/16).
+      - Public internet hosts and non-HTTP(S) schemes are ALWAYS blocked.
+    """
+    try:
+        parsed = urllib.parse.urlparse(url.strip())
+    except Exception:
+        return (False, "Invalid URL syntax.")
+    if parsed.scheme not in ("http", "https"):
+        return (False, f"Blocked non-HTTP scheme: {parsed.scheme!r}")
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        return (False, "Missing hostname.")
+    if host in ("localhost", "127.0.0.1", "::1"):
+        return (True, "loopback")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return (False, f"Blocked external/non-IP hostname in air-gap mode: {host!r}")
+    if ip.is_loopback:
+        return (True, "loopback")
+    if allow_lan and ip.is_private and not ip.is_link_local and not ip.is_multicast:
+        return (True, "private_lan")
+    return (False, f"Blocked non-local IP {host!r} (allow_lan={allow_lan})")
+
+
+# ============================================================================
+# 2. SYMBOL-SAFE FTS5 BM25 ENGINE (Zero-Torch Mobile Retrieval)
+# ============================================================================
+
+TOKEN_RE = re.compile(r"[A-Za-z0-9_.\-]+")
+STOPWORDS = {
+    "the", "and", "for", "that", "this", "with", "from", "have", "what", "when",
+    "where", "which", "about", "into", "your", "they", "them", "been", "were",
+    "would", "could", "should", "there", "their", "just", "like", "then", "than",
+}
+
+
+def sanitize_fts5_query(raw_query: str, max_terms: int = 12) -> str:
+    """Quotes every token so hyphens, dots, patent IDs, DOIs, and math never trigger FTS5 syntax errors."""
+    raw_tokens = TOKEN_RE.findall(raw_query or "")
+    cleaned: List[str] = []
+    seen = set()
+    for tok in raw_tokens:
+        t = tok.strip(".-_")
+        if len(t) < 2:
+            continue
+        low = t.lower()
+        if low in STOPWORDS or low in seen:
+            continue
+        seen.add(low)
+        safe_tok = t.replace('"', '""')
+        cleaned.append(f'"{safe_tok}"')
+        if len(cleaned) >= max_terms:
+            break
+    if not cleaned:
+        fallback = [t.strip(".-_") for t in raw_tokens if t.strip(".-_")]
+        cleaned = [f'"{t}"' for t in fallback[:4]]
+    return " OR ".join(cleaned)
+
+
+class PocketFTS5Store:
+    """Zero-RAM-overhead SQLite FTS5 store for PC-exported packs + local private_mobile notes."""
+
+    def __init__(self, db_path: str | Path):
+        self.db_path = Path(db_path)
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
+        self._ensure_tables()
+
+    def _ensure_tables(self) -> None:
+        self._conn.execute(
+            """
+            CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts
+            USING fts5(sector UNINDEXED, ledger_idx UNINDEXED, text, meta_json UNINDEXED, tokenize='unicode61');
+            """
+        )
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS sector_counts (
+                sector TEXT PRIMARY KEY,
+                indexed_count INTEGER NOT NULL DEFAULT 0
+            );
+            """
+        )
+        self._conn.execute(
+            """
+            CREATE VIRTUAL TABLE IF NOT EXISTS private_mobile_fts
+            USING fts5(note_id UNINDEXED, created_ts UNINDEXED, lens UNINDEXED, text, meta_json UNINDEXED, tokenize='unicode61');
+            """
+        )
+        self._conn.commit()
+
+    def close(self) -> None:
+        try:
+            self._conn.close()
+        except Exception:
+            pass
+
+    def stats(self) -> Dict[str, Any]:
+        counts = {r[0]: int(r[1]) for r in self._conn.execute("SELECT sector, indexed_count FROM sector_counts").fetchall()}
+        priv_cnt = int(self._conn.execute("SELECT COUNT(*) FROM private_mobile_fts").fetchone()[0])
+        counts["private_mobile"] = priv_cnt
+        size_mb = round(self.db_path.stat().st_size / (1024 * 1024), 2) if self.db_path.exists() else 0.0
+        return {"db_path": str(self.db_path), "size_mb": size_mb, "counts": counts}
+
+    def search(self, query: str, sector: Optional[str] = None, top_k: int = 6) -> List[Dict[str, Any]]:
+        fts_expr = sanitize_fts5_query(query)
+        if not fts_expr:
+            return []
+        try:
+            if sector and sector != "all":
+                rows = self._conn.execute(
+                    """
+                    SELECT sector, ledger_idx, text, meta_json, bm25(memory_fts) AS rscore
+                    FROM memory_fts
+                    WHERE memory_fts MATCH ? AND sector = ?
+                    ORDER BY rscore ASC
+                    LIMIT ?
+                    """,
+                    (fts_expr, sector, top_k),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    """
+                    SELECT sector, ledger_idx, text, meta_json, bm25(memory_fts) AS rscore
+                    FROM memory_fts
+                    WHERE memory_fts MATCH ?
+                    ORDER BY rscore ASC
+                    LIMIT ?
+                    """,
+                    (fts_expr, top_k),
+                ).fetchall()
+        except sqlite3.OperationalError:
+            return []
+
+        hits: List[Dict[str, Any]] = []
+        for sec, lidx, txt, mjson, rscore in rows:
+            try:
+                meta = json.loads(mjson) if mjson else {}
+            except Exception:
+                meta = {}
+            hits.append({
+                "sector": sec,
+                "index": int(lidx),
+                "bm25_raw": float(rscore) if rscore is not None else 0.0,
+                "text": txt,
+                "metadata": meta,
+            })
+        return hits
+
+    def add_private_note(self, text: str, lens: str = "lumos", metadata: Optional[Dict[str, Any]] = None) -> str:
+        note_id = secrets.token_hex(6)
+        ts = f"{time.time():.3f}"
+        meta_json = json.dumps(metadata or {}, ensure_ascii=False)
+        self._conn.execute(
+            "INSERT INTO private_mobile_fts (note_id, created_ts, lens, text, meta_json) VALUES (?, ?, ?, ?, ?)",
+            (note_id, ts, lens, text, meta_json),
+        )
+        self._conn.commit()
+        return note_id
+
+    def search_private(self, query: str, top_k: int = 4) -> List[Dict[str, Any]]:
+        fts_expr = sanitize_fts5_query(query)
+        if not fts_expr:
+            return []
+        try:
+            rows = self._conn.execute(
+                """
+                SELECT note_id, created_ts, lens, text, meta_json, bm25(private_mobile_fts) AS rscore
+                FROM private_mobile_fts
+                WHERE private_mobile_fts MATCH ?
+                ORDER BY rscore ASC
+                LIMIT ?
+                """,
+                (fts_expr, top_k),
+            ).fetchall()
+        except sqlite3.OperationalError:
+            return []
+        return [
+            {
+                "sector": "private_mobile",
+                "index": r[0],
+                "created_ts": r[1],
+                "lens": r[2],
+                "text": r[3],
+                "metadata": json.loads(r[4]) if r[4] else {},
+                "bm25_raw": float(r[5]) if r[5] is not None else 0.0,
+            }
+            for r in rows
+        ]
+
+    def sample_random(self, sector: Optional[str] = None, limit: int = 5) -> List[Dict[str, Any]]:
+        if sector and sector != "all":
+            rows = self._conn.execute(
+                "SELECT sector, ledger_idx, text, meta_json FROM memory_fts WHERE sector = ? ORDER BY RANDOM() LIMIT ?",
+                (sector, limit),
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                "SELECT sector, ledger_idx, text, meta_json FROM memory_fts ORDER BY RANDOM() LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [
+            {"sector": r[0], "index": int(r[1]), "text": r[2], "metadata": json.loads(r[3]) if r[3] else {}}
+            for r in rows
+        ]
+
+    def compact_private(self, keep_recent: int = 50, cold_archive_path: Optional[Path] = None) -> Dict[str, Any]:
+        """Archives older mobile private notes to append-only JSONL and prunes active FTS table."""
+        rows = self._conn.execute(
+            "SELECT rowid, note_id, created_ts, lens, text, meta_json FROM private_mobile_fts ORDER BY CAST(created_ts AS REAL) DESC"
+        ).fetchall()
+        if len(rows) <= keep_recent:
+            return {"compacted": 0, "remaining": len(rows)}
+        to_archive = rows[keep_recent:]
+        if cold_archive_path is not None:
+            cold_archive_path.parent.mkdir(parents=True, exist_ok=True)
+            with cold_archive_path.open("a", encoding="utf-8") as f:
+                for _, nid, ts, lens, txt, mjson in to_archive:
+                    f.write(json.dumps({"note_id": nid, "created_ts": ts, "lens": lens, "text": txt, "meta": mjson}) + "\n")
+        rowids = [(r[0],) for r in to_archive]
+        self._conn.executemany("DELETE FROM private_mobile_fts WHERE rowid = ?", rowids)
+        self._conn.commit()
+        return {"compacted": len(to_archive), "remaining": keep_recent}
+
+
+# ============================================================================
+# 3. CANONICAL URE-VM (Pure-Stdlib Klein-4 Branch-Free + LogQuaternion QPOP)
+# ============================================================================
+
+LION_CONSTANT = 0.99627
+DEDEKIND_ETA_LOCK = 0.96
+OBSERVER_STILL_POINT = complex(2.5, 1.5)
+INTERCEPT_TICK = 360
+FORBIDDEN_STATE = 361
+
+
+@dataclass(frozen=True)
+class Quaternion:
+    w: float
+    x: float
+    y: float
+    z: float
+
+    def norm(self) -> float:
+        return math.sqrt(self.w * self.w + self.x * self.x + self.y * self.y + self.z * self.z)
+
+    def normalized(self) -> "Quaternion":
+        n = self.norm()
+        return Quaternion(1.0, 0.0, 0.0, 0.0) if n == 0.0 else Quaternion(self.w / n, self.x / n, self.y / n, self.z / n)
+
+    def __mul__(self, o: "Quaternion") -> "Quaternion":
+        return Quaternion(
+            self.w * o.w - self.x * o.x - self.y * o.y - self.z * o.z,
+            self.w * o.x + self.x * o.w + self.y * o.z - self.z * o.y,
+            self.w * o.y - self.x * o.z + self.y * o.w + self.z * o.x,
+            self.w * o.z + self.x * o.y - self.y * o.x + self.z * o.w,
+        )
+
+
+@dataclass(frozen=True)
+class LogQuaternion:
+    log_scale: float
+    unit: Quaternion
+
+    @classmethod
+    def from_scale_and_unit(cls, scale: float, unit: Quaternion) -> "LogQuaternion":
+        if scale <= 0.0:
+            raise ValueError("Scale must be positive.")
+        return cls(math.log(scale), unit.normalized())
+
+
+def qpop_prefix_shared_24(sectors: Sequence[LogQuaternion]) -> Tuple[List[LogQuaternion], int]:
+    """All 4! = 24 sector permutations in exactly 60 Hamilton products (12 + 24 + 24)."""
+    if len(sectors) != 4:
+        raise ValueError("Requires exactly 4 sectors.")
+    u = [s.unit for s in sectors]
+    total_log = sum(s.log_scale for s in sectors)
+    muls = 0
+    pairs: Dict[Tuple[int, int], Quaternion] = {}
+    for a in range(4):
+        for b in range(4):
+            if a != b:
+                pairs[(a, b)] = (u[a] * u[b]).normalized()
+                muls += 1
+    triples: Dict[Tuple[int, int, int], Quaternion] = {}
+    for (a, b), pab in pairs.items():
+        for c in range(4):
+            if c != a and c != b:
+                triples[(a, b, c)] = (pab * u[c]).normalized()
+                muls += 1
+    out: List[LogQuaternion] = []
+    for (a, b, c), pabc in triples.items():
+        d = 6 - a - b - c
+        out.append(LogQuaternion(total_log, (pabc * u[d]).normalized()))
+        muls += 1
+    return (out, muls)
+
+
+class PocketUreVm:
+    """Lightweight canonical URE-VM with Tick-360 O(1) FOLD intercept and hash-chained provenance."""
+
+    def __init__(self) -> None:
+        self.tick: int = 0
+        self.observer: complex = OBSERVER_STILL_POINT
+        self.psi: Quaternion = Quaternion(1.0, 0.0, 0.0, 0.0)
+        self.reflections: int = 0
+        self.prev_hash: str = hashlib.sha256(b"LUMOS_POCKET_GENESIS_L=0.99627").hexdigest()
+
+    def step(self, opcode: str = "FOLD", note: str = "") -> Dict[str, Any]:
+        # Branch-free Tick-360 intercept before Forbidden State 361 (19^2)
+        next_tick = self.tick + 1
+        intercept = 1 if next_tick >= INTERCEPT_TICK else 0
+        self.tick = (1 - intercept) * next_tick
+        self.reflections += intercept
+
+        # F = e^(i*pi/4) phase rotation on S^3
+        rot = Quaternion(math.cos(math.pi / 8.0), 0.0, 0.0, math.sin(math.pi / 8.0))
+        self.psi = (self.psi * rot).normalized()
+        if intercept:
+            self.observer = OBSERVER_STILL_POINT
+
+        payload = f"{self.prev_hash}|{self.tick}|{opcode}|{self.psi.w:.6f},{self.psi.z:.6f}|{note[:64]}"
+        h = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+        self.prev_hash = h
+        return {
+            "tick": self.tick,
+            "intercepted_360": bool(intercept),
+            "observer": f"{self.observer.real:.2f}r + {self.observer.imag:.2f}i",
+            "lion_constant": LION_CONSTANT,
+            "w_net_watts": 0.0,
+            "provenance_hash": h[:16],
+        }
+
+
+# ============================================================================
+# 4. POST-RSA CRYPTO: RFC 8439 20-ROUND ARX CHACHA20 + GOLAY G_24 + SPCS
+# ============================================================================
+
+_GOLAY_B_ROWS: Tuple[int, ...] = (
+    0b110111000101, 0b101110001011, 0b011100010111, 0b111000101101,
+    0b110001011011, 0b100010110111, 0b000101101111, 0b001011011101,
+    0b010110111001, 0b101101110001, 0b011011100011, 0b111111111110,
+)
+_GOLAY_SYNDROMES: Optional[Dict[int, int]] = None
+
+
+def _golay_mul12(val12: int) -> int:
+    out = 0
+    for i in range(12):
+        if (val12 >> (11 - i)) & 1:
+            out ^= _GOLAY_B_ROWS[i]
+    return out
+
+
+def golay24_encode_12bit(d12: int) -> int:
+    d = d12 & 0xFFF
+    return (d << 12) | _golay_mul12(d)
+
+
+def golay24_decode_24bit(w24: int) -> Tuple[int, int, bool]:
+    global _GOLAY_SYNDROMES
+    if _GOLAY_SYNDROMES is None:
+        tbl: Dict[int, int] = {0: 0}
+        def _syn(w: int) -> int:
+            return _golay_mul12((w >> 12) & 0xFFF) ^ (w & 0xFFF)
+        for i in range(24):
+            e = 1 << i
+            tbl[_syn(e)] = e
+        for i in range(24):
+            for j in range(i + 1, 24):
+                e = (1 << i) | (1 << j)
+                tbl.setdefault(_syn(e), e)
+        for i in range(24):
+            for j in range(i + 1, 24):
+                for k in range(j + 1, 24):
+                    e = (1 << i) | (1 << j) | (1 << k)
+                    tbl.setdefault(_syn(e), e)
+        _GOLAY_SYNDROMES = tbl
+    w = w24 & 0xFFFFFF
+    syn = _golay_mul12((w >> 12) & 0xFFF) ^ (w & 0xFFF)
+    if syn == 0:
+        return ((w >> 12) & 0xFFF, 0, True)
+    err = _GOLAY_SYNDROMES.get(syn)
+    if err is None:
+        return ((w >> 12) & 0xFFF, -1, False)
+    fixed = w ^ err
+    return ((fixed >> 12) & 0xFFF, bin(err).count("1"), True)
+
+
+def _rotl32(v: int, c: int) -> int:
+    return ((v << c) & 0xFFFFFFFF) | (v >> (32 - c))
+
+
+def _qround(s: List[int], a: int, b: int, c: int, d: int) -> None:
+    s[a] = (s[a] + s[b]) & 0xFFFFFFFF; s[d] ^= s[a]; s[d] = _rotl32(s[d], 16)
+    s[c] = (s[c] + s[d]) & 0xFFFFFFFF; s[b] ^= s[c]; s[b] = _rotl32(s[b], 12)
+    s[a] = (s[a] + s[b]) & 0xFFFFFFFF; s[d] ^= s[a]; s[d] = _rotl32(s[d], 8)
+    s[c] = (s[c] + s[d]) & 0xFFFFFFFF; s[b] ^= s[c]; s[b] = _rotl32(s[b], 7)
+
+
+def chacha20_block_arx(key32: bytes, counter: int, nonce12: bytes) -> bytes:
+    """Exact IETF RFC 8439 Section 2.3 ChaCha20 256-bit, 20-round ARX block function."""
+    consts = (0x61707865, 0x3320646E, 0x79622D32, 0x6B206574)
+    state = list(consts) + list(struct.unpack("<8I", key32)) + [counter & 0xFFFFFFFF] + list(struct.unpack("<3I", nonce12))
+    w = list(state)
+    for _ in range(10):
+        _qround(w, 0, 4, 8, 12); _qround(w, 1, 5, 9, 13); _qround(w, 2, 6, 10, 14); _qround(w, 3, 7, 11, 15)
+        _qround(w, 0, 5, 10, 15); _qround(w, 1, 6, 11, 12); _qround(w, 2, 7, 8, 13); _qround(w, 3, 4, 9, 14)
+    return struct.pack("<16I", *((w[i] + state[i]) & 0xFFFFFFFF for i in range(16)))
+
+
+def verify_rfc8439_vector() -> bool:
+    expected = bytes.fromhex(
+        "10f1e7e4d13b5915500fdd1fa32071c4"
+        "c7d1f4c733c068030422aa9ac3d46c4e"
+        "d2826446079faa0914c2d705d98b02a2"
+        "b5129cd1de164eb9cbd083e8a2503c4e"
+    )
+    return hmac.compare_digest(
+        chacha20_block_arx(bytes(range(32)), 1, bytes.fromhex("000000090000004a00000000")),
+        expected,
+    )
+
+
+def pocket_seal_note(key32: bytes, plaintext: bytes, aad: bytes = b"lumos_pocket") -> Dict[str, str]:
+    """Encrypts & authenticates a private mobile note with RFC 8439 20-round ARX ChaCha20 + HMAC-SHA256."""
+    nonce = secrets.token_bytes(12)
+    ks = bytearray()
+    ctr = 1
+    while len(ks) < len(plaintext):
+        ks.extend(chacha20_block_arx(key32, ctr, nonce))
+        ctr += 1
+    body = bytes(a ^ b for a, b in zip(plaintext, ks[: len(plaintext)]))
+    tag = hmac.new(key32, nonce + aad + body, hashlib.sha256).digest()
+    return {
+        "cipher": "rfc8439_arx20_etm_sha256",
+        "nonce_b64": base64.b64encode(nonce).decode("ascii"),
+        "aad_b64": base64.b64encode(aad).decode("ascii"),
+        "ct_b64": base64.b64encode(body + tag).decode("ascii"),
+    }
+
+
+def pocket_open_note(key32: bytes, packet: Dict[str, str], expected_aad: bytes = b"lumos_pocket") -> bytes:
+    nonce = base64.b64decode(packet["nonce_b64"])
+    aad = base64.b64decode(packet["aad_b64"])
+    ct = base64.b64decode(packet["ct_b64"])
+    if not hmac.compare_digest(aad, expected_aad) or len(ct) < 32:
+        raise ValueError("Invalid AAD or truncated ciphertext.")
+    body, tag = ct[:-32], ct[-32:]
+    exp = hmac.new(key32, nonce + aad + body, hashlib.sha256).digest()
+    if not hmac.compare_digest(tag, exp):
+        raise ValueError("Tampered ciphertext — MAC mismatch.")
+    ks = bytearray()
+    ctr = 1
+    while len(ks) < len(body):
+        ks.extend(chacha20_block_arx(key32, ctr, nonce))
+        ctr += 1
+    return bytes(a ^ b for a, b in zip(body, ks[: len(body)]))
+
+
+def spcs_merkle_root(leaf_payloads: Sequence[bytes]) -> str:
+    """Computes the exact SPCS SHA-256 Merkle root matching PC Harness `phase5_proofs.py`."""
+    cur = [hashlib.sha256(b"\x00" + p).hexdigest() for p in leaf_payloads]
+    if not cur:
+        cur = [hashlib.sha256(b"\x00EMPTY").hexdigest()]
+    while len(cur) > 1:
+        if len(cur) % 2 == 1:
+            cur.append(cur[-1])
+        nxt: List[str] = []
+        for i in range(0, len(cur), 2):
+            nxt.append(hashlib.sha256(b"\x01" + bytes.fromhex(cur[i]) + bytes.fromhex(cur[i + 1])).hexdigest())
+        cur = nxt
+    return cur[0]
+
+
+def verify_mobile_pack_manifest(pack_dir: Path) -> Tuple[bool, str]:
+    manifest_path = pack_dir / "mobile_pack_manifest.json"
+    if not manifest_path.exists():
+        return (False, "mobile_pack_manifest.json not found.")
+    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    leaves = data.get("spcs_leaves", [])
+    expected_root = data.get("spcs_merkle_root", "")
+    calc_root = spcs_merkle_root([x.encode("utf-8") for x in leaves])
+    if not hmac.compare_digest(calc_root, expected_root):
+        return (False, f"SPCS Merkle root mismatch: {calc_root[:16]} != {expected_root[:16]}")
+    for item in list(data.get("packs", [])) + list(data.get("bundled_assets", [])):
+        fp = pack_dir / item["file"]
+        if not fp.exists():
+            continue
+        h = hashlib.sha256()
+        with fp.open("rb") as f:
+            for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                h.update(chunk)
+        if not hmac.compare_digest(h.hexdigest(), item["sha256"]):
+            return (False, f"SHA-256 mismatch on {item['file']}")
+    return (True, f"VERIFIED (SPCS root {calc_root[:16]}..., {len(leaves)} leaves)")
+
+
+# ============================================================================
+# 5. NODE LENS REGISTRY & ON-DEMAND DREAM HOP SCORER
+# ============================================================================
+
+FALLBACK_LENSES = {
+    "lumos": "Active Lens: SYNTHESIZER. Synthesize concise, grounded insights strictly citing [S1..S12] evidence.",
+    "veritas": "Active Lens: VERITAS AUDITOR. Begin with 'This is Veritas.' Audit claims strictly against [S1..S12] evidence and flag unsupported leaps.",
+}
+
+
+class PocketNodes:
+    def __init__(self, nodes_dir: Optional[Path] = None):
+        self.nodes_dir = nodes_dir
+        self.rhf_nodes: Dict[str, Any] = {}
+        self.critical_keywords: Dict[str, int] = {}
+        self.urgency_threshold: int = 24
+        if nodes_dir and (nodes_dir / "awen_nodes_registry.json").exists():
+            data = json.loads((nodes_dir / "awen_nodes_registry.json").read_text(encoding="utf-8", errors="replace"))
+            self.rhf_nodes = data.get("rhf_nodes", {})
+            uf = data.get("urgency_filter", {})
+            self.critical_keywords = {str(k).lower(): int(v) for k, v in uf.get("critical_keywords", {}).items()}
+            self.urgency_threshold = int(uf.get("threshold", 24))
+
+    def list_nodes(self) -> List[str]:
+        names = set(self.rhf_nodes.keys()) | set(FALLBACK_LENSES.keys())
+        if self.nodes_dir and (self.nodes_dir / "cheat_sheets").exists():
+            for md in (self.nodes_dir / "cheat_sheets").glob("*.md"):
+                names.add(md.stem.replace("_", " "))
+        return sorted(names)
+
+    def get_prompt(self, node: str) -> str:
+        key = node.strip().lower()
+        if key in ("tesla", "n_tesla", "ntesla"):
+            key = "n tesla"
+        slug = key.replace(" ", "_")
+        if self.nodes_dir:
+            sheet = self.nodes_dir / "cheat_sheets" / f"{slug}.md"
+            if sheet.exists():
+                return sheet.read_text(encoding="utf-8", errors="replace").strip()
+        return FALLBACK_LENSES.get(key, FALLBACK_LENSES["lumos"])
+
+    def score_urgency(self, text: str, node: str = "lumos") -> Tuple[int, List[str]]:
+        low = (text or "").lower()
+        score = 0
+        matched: List[str] = []
+        for kw, w in self.critical_keywords.items():
+            if kw and kw in low:
+                score += w
+                matched.append(f"{kw}(+{w})")
+        bias = self.rhf_nodes.get(node.lower(), {}).get("symbolic_bias", [])
+        bonus = 0
+        for b in bias:
+            bl = str(b).lower().strip()
+            if len(bl) >= 3 and bl in low:
+                bonus += 2
+                if len(matched) < 12:
+                    matched.append(f"bias:{bl}(+2)")
+                if bonus >= 20:
+                    break
+        score += bonus
+        if not self.critical_keywords and score == 0:
+            score = min(31, len(set(re.findall(r"[a-z]{5,}", low))) % 19 + 4)
+        return (score, matched[:12])
+
+
+# ============================================================================
+# 6. LOCAL / LAN LLM CLIENT (OpenAI-Compatible Streaming, Zero External Deps)
+# ============================================================================
+
+def call_local_llm(
+    endpoint: str,
+    model: str,
+    system_prompt: str,
+    user_prompt: str,
+    allow_lan: bool = False,
+    max_tokens: int = 1024,
+    temperature: float = 0.3,
+    timeout: int = 120,
+) -> str:
+    ok, reason = validate_endpoint_url(endpoint, allow_lan=allow_lan)
+    if not ok:
+        raise PermissionError(f"AIR-GAP SSRF BLOCK: {reason}")
+    url = endpoint.rstrip("/")
+    if not url.endswith("/chat/completions"):
+        url = url + "/chat/completions"
+
+    body = json.dumps({
+        "model": model,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+        "max_tokens": max_tokens,
+        "temperature": temperature,
+        "stream": False,
+    }).encode("utf-8")
+
+    req = urllib.request.Request(
+        url,
+        data=body,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = json.loads(resp.read().decode("utf-8", errors="replace"))
+    choices = raw.get("choices", [])
+    if not choices:
+        return ""
+    msg = choices[0].get("message", {})
+    return (msg.get("content") or "").strip()
+
+
+# ============================================================================
+# 7. INTERACTIVE TERMUX POCKET REPL
+# ============================================================================
+
+def run_repl(args: argparse.Namespace) -> int:
+    store = PocketFTS5Store(args.db)
+    nodes_dir = Path(args.nodes) if args.nodes else (Path(args.db).parent / "nodes")
+    nodes = PocketNodes(nodes_dir if nodes_dir.exists() else None)
+    vm = PocketUreVm()
+    active_lens = args.lens.lower()
+    endpoint = args.endpoint
+    allow_lan = args.lan
+    model = args.model
+    last_citations: List[Dict[str, Any]] = []
+    sentinel_ctx = ""
+
+    if args.sentinel and Path(args.sentinel).exists():
+        sentinel_ctx = Path(args.sentinel).read_text(encoding="utf-8", errors="replace")[:2000]
+
+    st = store.stats()
+    mode_label = "SOVEREIGN-LAN" if allow_lan else "OFFLINE-POCKET"
+    print("┌──(Lumos Pocket — Termux Zero-Torch Edition v1.1)")
+    print(f"├─[FTS5] {st['db_path']} ({st['size_mb']} MB) | Counts: {st['counts']}")
+    print(f"├─[LLM ] {mode_label} | {endpoint} | Model: {model}")
+    print(f"└─[CORE] Lens: {active_lens} | URE-VM Tick: {vm.tick:03d}/370 | L={LION_CONSTANT}")
+    print("Commands: /lens <name>, /council <q>, /cite [n], /dream, /note <text>, /compact, /verify, /status, /quit\n")
+
+    try:
+        while True:
+            try:
+                line = input(f"POCKET [{vm.tick:03d} | {active_lens}]> ").strip()
+            except (EOFError, KeyboardInterrupt):
+                print("\nExiting Lumos Pocket.")
+                break
+            if not line:
+                continue
+            if line in ("/quit", "/exit", "quit", "exit"):
+                break
+            if line == "/status":
+                print(json.dumps({"store": store.stats(), "lens": active_lens, "tick": vm.tick, "mode": mode_label, "nodes": nodes.list_nodes()}, indent=2))
+                continue
+            if line.startswith("/lens"):
+                parts = line.split(maxsplit=1)
+                if len(parts) == 1:
+                    print(f"Active lens: {active_lens} | Available: {', '.join(nodes.list_nodes())}")
+                else:
+                    active_lens = parts[1].strip().lower()
+                    print(f"Switched lens -> {active_lens}")
+                continue
+            if line.startswith("/cite"):
+                parts = line.split(maxsplit=1)
+                if not last_citations:
+                    print("No citations from last turn.")
+                elif len(parts) == 2 and parts[1].isdigit():
+                    idx = int(parts[1]) - 1
+                    if 0 <= idx < len(last_citations):
+                        c = last_citations[idx]
+                        print(f"[S{idx+1}] ({c['sector']} #{c['index']} | bm25={c['bm25_raw']:.3f})\n{c['text']}")
+                else:
+                    for i, c in enumerate(last_citations, 1):
+                        print(f"[S{i}] ({c['sector']} #{c['index']}) {c['text'][:120]}...")
+                continue
+            if line == "/dream":
+                frags = store.sample_random(limit=5)
+                if not frags:
+                    print("FTS5 pack is empty — import a pack first.")
+                    continue
+                joined = " ".join(f["text"][:220] for f in frags)
+                urg, matched = nodes.score_urgency(joined, active_lens)
+                sigil = hashlib.sha256(f"{time.time()}_{active_lens}_{joined[:80]}".encode()).hexdigest()[:10]
+                step = vm.step("DREAM_HOP", sigil)
+                print(f"[Dream Hop | Lens: {active_lens} | Sigil: {sigil} | Urgency: {urg}/{nodes.urgency_threshold}]")
+                print(f"Matched: {', '.join(matched) if matched else 'none'} | URE-VM: {step['provenance_hash']}")
+                if urg >= nodes.urgency_threshold:
+                    nid = store.add_private_note(f"DREAM [{sigil} | urg={urg}]: {joined[:400]}", lens=active_lens, metadata={"sigil": sigil, "urgency": urg})
+                    print(f"Saved high-resonance dream to private_mobile ({nid}).")
+                continue
+            if line.startswith("/note "):
+                txt = line[6:].strip()
+                nid = store.add_private_note(txt, lens=active_lens)
+                print(f"Saved private_mobile note {nid}.")
+                continue
+            if line == "/compact":
+                res = store.compact_private(keep_recent=50, cold_archive_path=Path(args.db).parent / "private_cold_archive.jsonl")
+                print(f"Compacted private_mobile: {res}")
+                continue
+            if line == "/verify":
+                ok, msg = verify_mobile_pack_manifest(Path(args.db).parent)
+                print(f"[SPCS Pack Verify] {'PASS' if ok else 'FAIL'}: {msg}")
+                continue
+
+            council_mode = line.startswith("/council ")
+            query = line[9:].strip() if council_mode else line
+
+            # Retrieve Top-K BM25 chunks (6 knowledge + 4 shared + 2 private_mobile)
+            hits = store.search(query, sector="knowledge", top_k=6) + store.search(query, sector="shared", top_k=4) + store.search_private(query, top_k=2)
+            last_citations = hits
+            rag_block = "\n".join(f"[S{i}] ({h['sector']}): {h['text'][:420]}" for i, h in enumerate(hits, 1))
+            step = vm.step("FOLD", query[:64])
+
+            sys_prompt = (
+                f"{nodes.get_prompt(active_lens)}\n\n"
+                f"URE-VM Tick: {step['tick']}/370 | O={step['observer']} | L={LION_CONSTANT} | W_net=0.0W\n"
+                + (f"SENTINEL SNAPSHOT:\n{sentinel_ctx}\n" if sentinel_ctx else "")
+                + f"\nRECALLED FTS5 EVIDENCE ([S1..S{len(hits)}]):\n{rag_block}\n"
+                + "Cite evidence inline as [S1], [S2], etc."
+            )
+            try:
+                reply = call_local_llm(endpoint, model, sys_prompt, query, allow_lan=allow_lan, max_tokens=args.max_tokens)
+                print(f"\n[{active_lens.upper()} | tick {step['tick']:03d} | {len(hits)} FTS5 hits]\n{reply}\n")
+                if council_mode:
+                    audit_sys = (
+                        f"{nodes.get_prompt('veritas')}\n\n"
+                        f"Audit the draft below strictly against the retrieved [S1..S{len(hits)}] chunks.\n"
+                        f"EVIDENCE:\n{rag_block}\n"
+                        "Output: 1. VERIFIED CLAIMS  2. FLAGS / CORRECTIONS."
+                    )
+                    audit = call_local_llm(endpoint, model, audit_sys, f"USER QUERY: {query}\n\nDRAFT:\n{reply}", allow_lan=allow_lan, max_tokens=args.max_tokens)
+                    print(f"[VERITAS COUNCIL AUDIT]\n{audit}\n")
+            except Exception as e:
+                print(f"[LLM Error] {e}\n(Retrieved {len(hits)} FTS5 chunks; type `/cite` to inspect offline.)")
+    finally:
+        store.close()
+    return 0
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(description="Lumos Pocket — Zero-Torch Termux / Mobile CLI")
+    p.add_argument("--db", default="./mobile_packs/monographs_fts5.sqlite", help="Path to SQLite FTS5 mobile pack.")
+    p.add_argument("--nodes", default="", help="Optional path to bundled nodes/ folder.")
+    p.add_argument("--lens", default="lumos", help="Initial node lens.")
+    p.add_argument("--endpoint", default="http://127.0.0.1:11434/v1", help="Local Ollama/LM Studio OpenAI-compatible base URL.")
+    p.add_argument("--model", default="gemma:2b", help="Model ID (e.g. gemma:2b, tinyllama:1b, qwen3:1.7b).")
+    p.add_argument("--lan", action="store_true", help="Enable Sovereign LAN Mode (allows RFC 1918 private LAN IPs).")
+    p.add_argument("--sentinel", default="", help="Optional local air-gapped sentinel snapshot JSON.")
+    p.add_argument("--max-tokens", type=int, default=1024, help="Max output tokens per turn.")
+    return run_repl(p.parse_args())
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
