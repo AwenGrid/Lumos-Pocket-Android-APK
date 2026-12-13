@@ -323,4 +323,33 @@ Java_com_awengrid_lumospocket_core_SqliteFts5Native_nativeCompactPrivate(JNIEnv 
     return deleted;
 }
 
+JNIEXPORT jstring JNICALL
+Java_com_awengrid_lumospocket_core_SqliteFts5Native_nativeListPrivateNotesJson(JNIEnv * env, jobject, jint limit) {
+    std::lock_guard<std::mutex> lock(g_db_mutex);
+    if (!g_priv_db) return env->NewStringUTF("[]");
+    const char * sql =
+        "SELECT note_id, created_ts, lens, text, meta_json "
+        "FROM private_mobile_fts ORDER BY CAST(created_ts AS REAL) DESC LIMIT ?";
+    sqlite3_stmt * stmt = nullptr;
+    if (sqlite3_prepare_v2(g_priv_db, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+        return env->NewStringUTF("[]");
+    }
+    sqlite3_bind_int(stmt, 1, limit > 0 ? limit : 50);
+    std::ostringstream oss;
+    oss << "[";
+    bool first = true;
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+        if (!first) oss << ",";
+        first = false;
+        oss << "{\"note_id\":\"" << json_escape(col_text(stmt, 0).c_str())
+            << "\",\"created_ts\":\"" << json_escape(col_text(stmt, 1).c_str())
+            << "\",\"lens\":\"" << json_escape(col_text(stmt, 2).c_str())
+            << "\",\"text\":\"" << json_escape(col_text(stmt, 3).c_str())
+            << "\",\"meta\":\"" << json_escape(col_text(stmt, 4).c_str()) << "\"}";
+    }
+    oss << "]";
+    sqlite3_finalize(stmt);
+    return env->NewStringUTF(oss.str().c_str());
+}
+
 } // extern "C"

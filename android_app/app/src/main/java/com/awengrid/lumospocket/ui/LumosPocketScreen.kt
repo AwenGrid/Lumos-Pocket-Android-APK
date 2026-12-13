@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -69,16 +70,21 @@ data class ChatMessage(
 
 data class PocketUiState(
     val mode: ExecutionMode = ExecutionMode.OFFLINE_POCKET,
-    val activeLens: String = "assistant",
-    val availableLenses: List<String> = listOf("assistant", "auditor"),
+    val activeLens: String = "lumos",
+    val availableLenses: List<String> = listOf("lumos", "veritas"),
     val ureTick: Int = 0,
     val loadedGgufName: String = "No GGUF loaded",
     val isModelReady: Boolean = false,
     val isGenerating: Boolean = false,
     val councilEnabled: Boolean = false,
+    val councilSpecialist: String = "",
+    val saveCouncilToNotes: Boolean = true,
     val encryptNotes: Boolean = true,
     val lanUrl: String = "http://192.168.1.100:1234/v1",
     val lanModel: String = "openai/gpt-oss-20b",
+    val pocketSyncUrl: String = "http://192.168.1.100:8765",
+    val pocketSyncToken: String = "",
+    val witnessSummary: String = "WITNESS 6/6",
     val sentinelLoaded: Boolean = false,
     val packStats: PackStats = PackStats("No pack imported", 0.0, emptyMap(), 0),
     val deviceHealth: DeviceHealth = DeviceHealth(8192, 4096, false, "NOMINAL", false, 4096),
@@ -94,6 +100,10 @@ fun LumosPocketScreen(
     onSelectLens: (String) -> Unit,
     onToggleMode: (ExecutionMode) -> Unit,
     onUpdateLanConfig: (String, String) -> Unit,
+    onUpdatePocketSyncConfig: (String, String, String) -> Unit,
+    onPushNotesToPc: () -> Unit,
+    onPullSentinelFromPc: () -> Unit,
+    onRunWitnessCheck: () -> Unit,
     onTriggerDreamHop: () -> Unit,
     onSavePrivateNote: (String) -> Unit,
     onCompactPrivate: () -> Unit,
@@ -123,7 +133,7 @@ fun LumosPocketScreen(
                 ) {
                     Column {
                         Text(
-                            text = "LUMOS POCKET v1.1",
+                            text = "LUMOS POCKET v1.2",
                             color = GoldAccent,
                             fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace,
@@ -265,6 +275,20 @@ fun LumosPocketScreen(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                         )
                     }
+                    Surface(
+                        color = CardAccent,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.clickable { onRunWitnessCheck() }
+                    ) {
+                        Text(
+                            text = "WITNESS",
+                            color = CyanAccent,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                        )
+                    }
                 }
 
                 Spacer(Modifier.height(6.dp))
@@ -375,21 +399,28 @@ fun LumosPocketScreen(
         }
     }
 
-    // Vault, Model & Sovereign LAN Settings Dialog
+    // Vault, Model, Sovereign LAN & v1.2 PC Pocket Sync Dialog
     if (showSettings) {
         var lanUrlEdit by remember { mutableStateOf(state.lanUrl) }
         var lanModelEdit by remember { mutableStateOf(state.lanModel) }
+        var syncUrlEdit by remember { mutableStateOf(state.pocketSyncUrl) }
+        var syncTokEdit by remember { mutableStateOf(state.pocketSyncToken) }
+        var specialistEdit by remember { mutableStateOf(state.councilSpecialist) }
         AlertDialog(
             onDismissRequest = { showSettings = false },
             containerColor = CardDark,
             titleContentColor = GoldAccent,
             textContentColor = TextMain,
-            title = { Text("Sovereign Vault & Runtime", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold) },
+            title = { Text("Sovereign Vault & Runtime v1.2", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Text(
                         "FTS5 Pack: ${state.packStats.packPath} (${state.packStats.sizeMb} MB)\n" +
-                            "Sectors: ${state.packStats.sectorCounts} | Notes: ${state.packStats.privateMobileCount}",
+                            "Sectors: ${state.packStats.sectorCounts} | Notes: ${state.packStats.privateMobileCount}\n" +
+                            "Status: ${state.witnessSummary}",
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace,
                         color = TextMuted
@@ -416,12 +447,18 @@ fun LumosPocketScreen(
                         }
                     }
                     Text("Local Model: ${state.loadedGgufName}", fontSize = 11.sp, color = TextMuted)
+                    OutlinedTextField(
+                        value = specialistEdit,
+                        onValueChange = { specialistEdit = it },
+                        label = { Text("Optional 3-Pass Council Middle Node (e.g. tesla)", fontSize = 10.sp) },
+                        singleLine = true
+                    )
                     HorizontalDivider(color = Color(0xFF334155))
                     Text("Sovereign LAN Bridge (RFC 1918 Wi-Fi Only)", fontSize = 12.sp, color = CyanAccent, fontWeight = FontWeight.Bold)
                     OutlinedTextField(
                         value = lanUrlEdit,
                         onValueChange = { lanUrlEdit = it },
-                        label = { Text("PC Endpoint (e.g. http://192.168.1.X:1234/v1)", fontSize = 10.sp) },
+                        label = { Text("PC LLM Endpoint (http://192.168.1.X:1234/v1)", fontSize = 10.sp) },
                         singleLine = true
                     )
                     OutlinedTextField(
@@ -430,11 +467,42 @@ fun LumosPocketScreen(
                         label = { Text("PC Model ID", fontSize = 10.sp) },
                         singleLine = true
                     )
+                    HorizontalDivider(color = Color(0xFF334155))
+                    Text("PC Pocket Sync (--pocket-sync, RFC 1918)", fontSize = 12.sp, color = GoldAccent, fontWeight = FontWeight.Bold)
+                    OutlinedTextField(
+                        value = syncUrlEdit,
+                        onValueChange = { syncUrlEdit = it },
+                        label = { Text("PC Sync URL (http://192.168.1.X:8765)", fontSize = 10.sp) },
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = syncTokEdit,
+                        onValueChange = { syncTokEdit = it },
+                        label = { Text("Pairing Token (X-Lumos-Sync-Token)", fontSize = 10.sp) },
+                        singleLine = true
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(onClick = {
+                            onUpdatePocketSyncConfig(syncUrlEdit.trim(), syncTokEdit.trim(), specialistEdit.trim())
+                            showSettings = false
+                            onPushNotesToPc()
+                        }) {
+                            Text("Push Notes -> PC", fontSize = 11.sp, color = GoldAccent)
+                        }
+                        OutlinedButton(onClick = {
+                            onUpdatePocketSyncConfig(syncUrlEdit.trim(), syncTokEdit.trim(), specialistEdit.trim())
+                            showSettings = false
+                            onPullSentinelFromPc()
+                        }) {
+                            Text("Pull Sentinel", fontSize = 11.sp, color = CyanAccent)
+                        }
+                    }
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
                     onUpdateLanConfig(lanUrlEdit.trim(), lanModelEdit.trim())
+                    onUpdatePocketSyncConfig(syncUrlEdit.trim(), syncTokEdit.trim(), specialistEdit.trim())
                     showSettings = false
                 }) {
                     Text("SAVE", color = GoldAccent)

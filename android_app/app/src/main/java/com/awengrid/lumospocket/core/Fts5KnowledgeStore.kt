@@ -70,7 +70,69 @@ object SqliteFts5Native {
     external fun nativeSampleRandomJson(limit: Int): String
     external fun nativeAddPrivateNote(noteId: String, createdTs: String, lens: String, text: String, metaJson: String): Boolean
     external fun nativeCompactPrivate(keepRecent: Int): Int
+    external fun nativeListPrivateNotesJson(limit: Int): String
 }
+
+/**
+ * v1.2 Pure-Kotlin 3-Way Associator Coherence Reranker (CPU < 2 ms, Zero VRAM).
+ * Reranks FTS5 BM25 candidates across (query_terms, active_lens_bias, cross_sector_terms)
+ * while strictly protecting exact lexical anchors (patent IDs, DOIs, DreamID hashes, 90.00).
+ */
+object AssociatorReranker {
+    private val exactAnchorRegex = Regex("\\b(?:US\\d{6,}[A-Z]\\d?|10\\.\\d{4,}/\\S+|[0-9a-f]{10,}|90\\.00\\d*)\\b", RegexOption.IGNORE_CASE)
+    private val wordRegex = Regex("[A-Za-z0-9_.\\-]+")
+    private val stops = setOf(
+        "the", "and", "for", "that", "this", "with", "from", "have", "what", "when",
+        "where", "which", "about", "into", "your", "they", "them", "been", "were"
+    )
+
+    private fun terms(text: String): Set<String> =
+        wordRegex.findAll(text.lowercase())
+            .map { it.value.trim('.', '-', '_') }
+            .filter { it.length >= 3 && it !in stops }
+            .toSet()
+
+    fun rerank(
+        candidates: List<FtsHit>,
+        query: String,
+        nodeBiasTerms: List<String> = emptyList(),
+        crossSectorTerms: List<String> = emptyList(),
+        topK: Int = 6
+    ): List<FtsHit> {
+        if (candidates.isEmpty()) return emptyList()
+        val qTerms = terms(query)
+        val biasSet = nodeBiasTerms.map { it.lowercase().trim() }.filter { it.length >= 3 }.toSet()
+        val crossSet = crossSectorTerms.map { it.lowercase().trim() }.filter { it.length >= 3 }.toSet()
+        val anchors = exactAnchorRegex.findAll(query).map { it.value.lowercase() }.toSet()
+
+        val scored = candidates.mapIndexed { rank, hit ->
+            val low = hit.text.lowercase()
+            val tSet = terms(hit.text)
+            val legQ = if (qTerms.isEmpty()) 0.0 else (qTerms intersect tSet).size.toDouble() / qTerms.size
+            val legBias = if (biasSet.isEmpty()) 0.0 else minOf(1.0, biasSet.count { low.contains(it) }.toDouble() / minOf(4, biasSet.size))
+            val legCross = if (crossSet.isEmpty()) 0.0 else minOf(1.0, (crossSet intersect tSet).size.toDouble() / minOf(5, crossSet.size))
+            val activeLegs = listOf(legQ, legBias, legCross).count { it >= 0.15 }
+            val coherence = 0.45 * legQ + 0.30 * legBias + 0.25 * legCross
+            val hasAnchor = anchors.any { low.contains(it) }
+
+            val delta = when {
+                activeLegs >= 2 -> minOf(0.20, 0.20 * coherence)
+                activeLegs == 0 && !hasAnchor -> -0.12
+                else -> if (hasAnchor) 0.0 else 0.04 * coherence
+            }
+            val baseRankScore = 1.0 / (60.0 + (rank + 1))
+            Pair(hit, baseRankScore * (1.0 + delta))
+        }
+        return scored.sortedByDescending { it.second }.take(topK).map { it.first }
+    }
+}
+
+data class MobilePrivateNote(
+    val noteId: String,
+    val createdTs: String,
+    val lens: String,
+    val text: String
+)
 
 data class FtsHit(
     val sector: String,
@@ -203,15 +265,41 @@ class Fts5KnowledgeStore(private val context: Context) {
         return parseHitsJson(SqliteFts5Native.nativeSearchPrivateJson(expr, topK))
     }
 
-    fun searchDualBank(query: String): List<FtsHit> {
-        val knowledge = searchPack(query, sector = "knowledge", topK = 5)
-        val shared = searchPack(query, sector = "shared", topK = 4)
+    fun searchDualBank(query: String, nodeBiasTerms: List<String> = emptyList()): List<FtsHit> {
+        val rawKnow = searchPack(query, sector = "knowledge", topK = 8)
+        val rawShared = searchPack(query, sector = "shared", topK = 6)
         val priv = searchPrivateNotes(query, topK = 2)
-        val combined = ArrayList<FtsHit>(knowledge.size + shared.size + priv.size)
-        combined.addAll(knowledge)
+        val sharedTerms = rawShared.take(3).flatMap { it.text.split(Regex("\\s+")).take(16) }
+        val knowTerms = rawKnow.take(3).flatMap { it.text.split(Regex("\\s+")).take(16) }
+
+        val know = AssociatorReranker.rerank(rawKnow, query, nodeBiasTerms, sharedTerms, topK = 5)
+        val shared = AssociatorReranker.rerank(rawShared, query, nodeBiasTerms, knowTerms, topK = 4)
+        val combined = ArrayList<FtsHit>(know.size + shared.size + priv.size)
+        combined.addAll(know)
         combined.addAll(shared)
         combined.addAll(priv)
         return combined.ifEmpty { searchPack(query, sector = null, topK = 6) }
+    }
+
+    fun listPrivateNotes(limit: Int = 50): List<MobilePrivateNote> {
+        if (!SqliteFts5Native.isAvailable) return emptyList()
+        val out = ArrayList<MobilePrivateNote>()
+        try {
+            val arr = JSONArray(SqliteFts5Native.nativeListPrivateNotesJson(limit))
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                out.add(
+                    MobilePrivateNote(
+                        noteId = o.optString("note_id", ""),
+                        createdTs = o.optString("created_ts", ""),
+                        lens = o.optString("lens", "pocket"),
+                        text = o.optString("text", "")
+                    )
+                )
+            }
+        } catch (_: Throwable) {
+        }
+        return out
     }
 
     fun sampleRandomForDream(limit: Int = 5): List<FtsHit> {

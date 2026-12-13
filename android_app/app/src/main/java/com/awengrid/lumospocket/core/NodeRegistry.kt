@@ -12,9 +12,9 @@ data class UrgencyResult(
 )
 
 /**
- * Pure-Kotlin Node / System-Prompt Lens Registry & Weighted Urgency Scorer.
- * Loads bundled starter lenses under `assets/nodes/cheat_sheets/` AND user-imported
- * `.md`/`.txt` system prompts from `filesDir/custom_lenses/` (user files take priority).
+ * Pure-Kotlin Awen Grid Node Registry, Zero-VRAM Lens Switcher & 223-Keyword Dream Scorer.
+ * Loads bundled `assets/nodes/awen_nodes_registry.json` and Markdown cheat sheets under `assets/nodes/cheat_sheets/`,
+ * falling back cleanly to generic `lumos` (synthesizer) / `veritas` (auditor) lenses in public builds.
  */
 class NodeRegistry(
     private val rhfNodes: Map<String, List<String>>,
@@ -27,8 +27,8 @@ class NodeRegistry(
         set.addAll(cheatSheets.keys)
         set.addAll(rhfNodes.keys)
         if (set.isEmpty()) {
-            set.add("assistant")
-            set.add("auditor")
+            set.add("lumos")
+            set.add("veritas")
         }
         return set.sorted()
     }
@@ -43,7 +43,11 @@ class NodeRegistry(
     }
 
     fun normalize(name: String): String {
-        return name.trim().lowercase().ifEmpty { defaultLens() }
+        val n = name.trim().lowercase()
+        return when (n) {
+            "tesla", "n_tesla", "ntesla", "nikola" -> "n tesla"
+            else -> n.ifEmpty { "lumos" }
+        }
     }
 
     fun getPrompt(nodeName: String): String {
@@ -54,10 +58,10 @@ class NodeRegistry(
 
     fun getSymbolicBias(nodeName: String): List<String> {
         val key = normalize(nodeName)
-        return rhfNodes[key] ?: rhfNodes[defaultLens()] ?: emptyList()
+        return rhfNodes[key] ?: rhfNodes["lumos"] ?: emptyList()
     }
 
-    fun scoreUrgency(text: String, nodeName: String = defaultLens()): UrgencyResult {
+    fun scoreUrgency(text: String, nodeName: String = "lumos"): UrgencyResult {
         val low = text.lowercase()
         var score = 0
         val matched = ArrayList<String>()
@@ -92,13 +96,13 @@ class NodeRegistry(
         )
     }
 
-    fun buildAuditDirective(): String {
-        val auditKey = if ("auditor" in listNodes()) "auditor" else "veritas"
-        val bias = getSymbolicBias(auditKey).take(14).joinToString(", ")
+    fun buildVeritasAuditDirective(): String {
+        val bias = getSymbolicBias("veritas").take(14).joinToString(", ")
         return """
-            COUNCIL PASS 2 — ADVERSARIAL AUDIT LENS (Zero-VRAM Critique):
-            Audit the preceding synthesis draft strictly against the retrieved [S1..S12] evidence chunks.
-            Audit focus keywords: $bias.
+            COUNCIL PASS 2 — VERITAS ADVERSARIAL AUDIT (Zero-VRAM Critique):
+            This is Veritas. Audit the preceding synthesis strictly against the retrieved [S1..S12] evidence chunks
+            and locked URE-VM invariants (L=0.99627, eta=0.96, O=2.5r+1.5i, Tick-360 intercept, W_net=0.0W).
+            Bias anchors: $bias.
             Output TWO concise sections:
             1. VERIFIED CLAIMS (directly backed by [S*] evidence or exact math)
             2. FLAGS / CORRECTIONS (strip or correct any unsupported extrapolation or missing citation).
@@ -107,8 +111,8 @@ class NodeRegistry(
 
     companion object {
         private fun fallbackLens(key: String): String = when (key) {
-            "auditor", "veritas" -> "Active Lens: AUDITOR. Audit claims strictly against [S1..S12] evidence chunks and flag unsupported leaps."
-            else -> "Active Lens: ASSISTANT. Synthesize concise, grounded insights citing [S1..S12] evidence."
+            "veritas" -> "Active Lens: VERITAS (Adversarial Auditor). Begin with 'This is Veritas.' Audit claims strictly against [S1..S12] evidence chunks and flag unsupported leaps."
+            else -> "Active Lens: SYNTHESIZER (Primary Research & Synthesis). Synthesize concise, grounded insights citing [S1..S12] evidence."
         }
 
         fun fromRegistryJson(jsonText: String, sheets: Map<String, String> = emptyMap()): NodeRegistry {
@@ -143,7 +147,7 @@ class NodeRegistry(
             return NodeRegistry(nodesMap, kwMap, threshold, sheets)
         }
 
-        fun loadFromAssetsAndCustom(context: Context): NodeRegistry {
+        fun loadFromAssets(context: Context): NodeRegistry {
             val am = context.assets
             val sheets = LinkedHashMap<String, String>()
             try {
@@ -158,7 +162,7 @@ class NodeRegistry(
             } catch (_: Exception) {
             }
 
-            // Load user-imported custom system prompts from filesDir/custom_lenses (overrides bundled defaults)
+            // v1.2: Also load user-imported custom system prompts from filesDir/custom_lenses
             val customDir = File(context.filesDir, "custom_lenses")
             if (customDir.exists() && customDir.isDirectory) {
                 customDir.listFiles()?.forEach { f ->

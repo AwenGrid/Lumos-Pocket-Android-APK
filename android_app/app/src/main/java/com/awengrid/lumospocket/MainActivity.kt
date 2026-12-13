@@ -20,9 +20,11 @@ import com.awengrid.lumospocket.core.LlamaNativeBridge
 import com.awengrid.lumospocket.core.LlamaTokenCallback
 import com.awengrid.lumospocket.core.NodeRegistry
 import com.awengrid.lumospocket.core.PocketCrypto
+import com.awengrid.lumospocket.core.PocketSyncClient
 import com.awengrid.lumospocket.core.UreConstants
 import com.awengrid.lumospocket.core.UreOpcode
 import com.awengrid.lumospocket.core.UreVm
+import com.awengrid.lumospocket.core.WitnessMobileGate
 import com.awengrid.lumospocket.ui.ChatMessage
 import com.awengrid.lumospocket.ui.LumosPocketScreen
 import com.awengrid.lumospocket.ui.PocketUiState
@@ -66,7 +68,7 @@ class MainActivity : ComponentActivity() {
         val bootNotes = StringBuilder()
         store = Fts5KnowledgeStore(this)
         nodes = try {
-            NodeRegistry.loadFromAssetsAndCustom(this)
+            NodeRegistry.loadFromAssets(this)
         } catch (t: Throwable) {
             bootNotes.append("Node load warn: ${t.message}\n")
             NodeRegistry(emptyMap(), emptyMap(), 24, emptyMap())
@@ -108,25 +110,27 @@ class MainActivity : ComponentActivity() {
         } catch (_: Throwable) {
             "JNI fallback"
         }
+        val bootWitness = WitnessMobileGate.verify(ureVm, 0, cryptoOk)
 
         uiState = uiState.copy(
             activeLens = nodes.defaultLens(),
             availableLenses = nodes.listNodes(),
             packStats = stats,
             deviceHealth = health,
-            statusBanner = "SQLite ${stats.sqliteVersion} | RFC8439=${if (cryptoOk) "PASS" else "FAIL"} | $nativeLabel",
+            witnessSummary = bootWitness.summary,
+            statusBanner = "SQLite ${stats.sqliteVersion} | ${bootWitness.stagesPassed}/6 WITNESS | $nativeLabel",
             messages = listOf(
                 ChatMessage(
                     id = UUID.randomUUID().toString(),
                     role = "system",
-                    header = "LUMOS POCKET v1.1 INITIALIZED",
-                    body = "Zero-Torch Sovereign Mobile Core online (Bring Your Own Prompt & Memory).\n" +
-                        "• Embedded SQLite: ${stats.sqliteVersion}\n" +
-                        "• Active Lenses: ${nodes.listNodes().joinToString(", ")}\n" +
+                    header = "LUMOS POCKET v1.2 INITIALIZED",
+                    body = "Zero-Torch Sovereign Mobile Core online (v1.2 Parity).\n" +
+                        "• Embedded SQLite: ${stats.sqliteVersion} + 3-Way Associator Reranker\n" +
+                        "• Lenses loaded: ${nodes.listNodes().joinToString(", ")}\n" +
                         "• RAM Envelope: ${health.availRamMb}/${health.totalRamMb} MB (Rec ctx: ${health.recommendedMaxContext})\n" +
-                        "• Crypto Self-Test: RFC 8439 20-round ARX ChaCha20 = ${if (cryptoOk) "VERIFIED" else "ERR"}\n" +
+                        "• Crypto & WITNESS: RFC 8439=${if (cryptoOk) "PASS" else "ERR"} | ${bootWitness.summary}\n" +
                         (if (bootNotes.isNotEmpty()) "• Notes: $bootNotes" else "") +
-                        "• Tap VAULT to import your own .sqlite memory pack, .md/.txt system prompt, and 1B–3B .gguf model (or toggle OFFLINE -> LAN)."
+                        "• Tap VAULT to import .sqlite pack, .gguf model, custom .md/.txt prompts, or sync with PC `--pocket-sync`."
                 )
             )
         )
@@ -161,6 +165,18 @@ class MainActivity : ComponentActivity() {
                             statusBanner = if (ok) "LAN endpoint saved ($reason): $url" else "SSRF Guard warning: $reason"
                         )
                     },
+                    onUpdatePocketSyncConfig = { syncUrl, token, specialist ->
+                        val (ok, reason) = InferenceRouter.validateLanUrl(syncUrl)
+                        uiState = uiState.copy(
+                            pocketSyncUrl = syncUrl,
+                            pocketSyncToken = token,
+                            councilSpecialist = specialist,
+                            statusBanner = if (ok) "PC Sync config saved ($reason)." else "Sync SSRF warning: $reason"
+                        )
+                    },
+                    onPushNotesToPc = { pushNotesToPcSync() },
+                    onPullSentinelFromPc = { pullSentinelFromPcSync() },
+                    onRunWitnessCheck = { runWitnessSelfCheck() },
                     onTriggerDreamHop = { runOnDemandDreamHop() },
                     onSavePrivateNote = { note -> saveEncryptedPrivateNote(note) },
                     onCompactPrivate = {
@@ -275,9 +291,7 @@ class MainActivity : ComponentActivity() {
             try {
                 val text = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }?.trim() ?: ""
                 if (text.isEmpty()) {
-                    withContext(Dispatchers.Main) {
-                        uiState = uiState.copy(statusBanner = "Prompt file was empty.")
-                    }
+                    withContext(Dispatchers.Main) { uiState = uiState.copy(statusBanner = "Prompt file was empty.") }
                     return@launch
                 }
                 val safeSlug = rawName.substringBeforeLast(".")
@@ -287,18 +301,67 @@ class MainActivity : ComponentActivity() {
                     .ifEmpty { "custom_lens" }
                 val customDir = File(filesDir, "custom_lenses").apply { mkdirs() }
                 File(customDir, "$safeSlug.md").writeText(text, Charsets.UTF_8)
-                nodes = NodeRegistry.loadFromAssetsAndCustom(this@MainActivity)
+                nodes = NodeRegistry.loadFromAssets(this@MainActivity)
                 withContext(Dispatchers.Main) {
                     uiState = uiState.copy(
                         activeLens = safeSlug,
                         availableLenses = nodes.listNodes(),
-                        statusBanner = "Imported custom prompt '$safeSlug' (${text.length} chars) — now active."
+                        statusBanner = "Imported custom prompt '$safeSlug' (${text.length} chars) — active."
                     )
                 }
             } catch (e: Exception) {
-                withContext(Dispatchers.Main) {
-                    uiState = uiState.copy(statusBanner = "Prompt import error: ${e.message}")
-                }
+                withContext(Dispatchers.Main) { uiState = uiState.copy(statusBanner = "Prompt import error: ${e.message}") }
+            }
+        }
+    }
+
+    private fun runWitnessSelfCheck() {
+        val okCrypto = PocketCrypto.verifyRfc8439TestVector()
+        val v = WitnessMobileGate.verify(ureVm, ureVm.tick + 1, okCrypto)
+        uiState = uiState.copy(
+            ureTick = ureVm.tick,
+            witnessSummary = v.summary,
+            statusBanner = v.summary,
+            messages = uiState.messages + ChatMessage(
+                id = UUID.randomUUID().toString(),
+                role = "system",
+                header = "WITNESS 6-STAGE GAMMA-GATE | ${if (v.allPassed) "PASS" else "WARN"}",
+                body = "${v.summary}\n• G1 Scope | G2 ||Psi||_2=1 & Ledger | G3 Tick < 361 | G4 RFC8439 | G5 Octonion Moufang | G6 SHA-256 Seal"
+            )
+        )
+    }
+
+    private fun pushNotesToPcSync() {
+        uiState = uiState.copy(statusBanner = "Pushing SPCS-signed notes to PC...")
+        lifecycleScope.launch(Dispatchers.IO) {
+            val notes = store.listPrivateNotes(limit = 50)
+            val res = PocketSyncClient.pushNotesToPc(uiState.pocketSyncUrl, uiState.pocketSyncToken, notes)
+            withContext(Dispatchers.Main) {
+                uiState = uiState.copy(
+                    statusBanner = res.message,
+                    messages = uiState.messages + ChatMessage(
+                        id = UUID.randomUUID().toString(),
+                        role = "system",
+                        header = "PC POCKET SYNC UPLINK | ${if (res.ok) "OK" else "BLOCKED"}",
+                        body = res.message
+                    )
+                )
+            }
+        }
+    }
+
+    private fun pullSentinelFromPcSync() {
+        uiState = uiState.copy(statusBanner = "Pulling Sentinel snapshot from PC...")
+        lifecycleScope.launch(Dispatchers.IO) {
+            val res = PocketSyncClient.pullSentinelFromPc(uiState.pocketSyncUrl, uiState.pocketSyncToken)
+            if (res.ok && res.payloadJson.isNotBlank()) {
+                sentinelContext = res.payloadJson.take(2000)
+            }
+            withContext(Dispatchers.Main) {
+                uiState = uiState.copy(
+                    sentinelLoaded = sentinelContext.isNotEmpty(),
+                    statusBanner = if (res.ok) "Pulled live Sentinel from PC (${sentinelContext.length} chars)." else res.message
+                )
             }
         }
     }
@@ -378,7 +441,7 @@ class MainActivity : ComponentActivity() {
 
         activeGenJob = lifecycleScope.launch(Dispatchers.IO) {
             val isOffline = uiState.mode == ExecutionMode.OFFLINE_POCKET
-            val hits = store.searchDualBank(query)
+            val hits = store.searchDualBank(query, nodeBiasTerms = nodes.getSymbolicBias(uiState.activeLens))
             // Offline mobile CPU budget: compact prompt (~600-800 tokens -> 2-4s prefill on phone)
             // Sovereign LAN desktop GPU budget: full <10k cheat sheet + all retrieved FTS5 chunks
             val usedHits = if (isOffline) hits.take(3) else hits
@@ -471,8 +534,42 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // Optional Pass 2: Zero-VRAM Veritas Council Audit
+                // Optional Pass 2 (+ optional 3-pass specialist): Zero-VRAM Council Audit
                 if (runCouncil && acc.isNotEmpty() && (uiState.mode == ExecutionMode.SOVEREIGN_LAN || LlamaNativeBridge.nativeIsModelLoaded())) {
+                    var councilContext = acc.toString()
+                    val midNode = uiState.councilSpecialist.trim()
+                    if (midNode.isNotEmpty() && !midNode.equals(uiState.activeLens, ignoreCase = true)) {
+                        val specId = UUID.randomUUID().toString()
+                        val sAcc = StringBuilder()
+                        withContext(Dispatchers.Main) {
+                            uiState = uiState.copy(
+                                messages = uiState.messages + ChatMessage(
+                                    id = specId,
+                                    role = "assistant",
+                                    header = "COUNCIL PASS 2 — ${midNode.uppercase()} SPECIALIST (Zero-VRAM)",
+                                    body = "...",
+                                    citations = hits
+                                )
+                            )
+                        }
+                        val specSys = "${nodes.getPrompt(midNode).take(if (isOffline) 1200 else 6000)}\n\nEVIDENCE:\n$ragBlock"
+                        val specUser = "USER QUERY: $query\n\nPRIOR DRAFT:\n$councilContext\n\nRefine from your ${midNode.uppercase()} perspective."
+                        if (uiState.mode == ExecutionMode.SOVEREIGN_LAN) {
+                            InferenceRouter.callSovereignLan(uiState.lanUrl, uiState.lanModel, specSys, specUser, onToken = { p ->
+                                sAcc.append(p); updateMessageBody(specId, sAcc.toString())
+                            })
+                        } else {
+                            val sRaw = java.io.ByteArrayOutputStream()
+                            LlamaNativeBridge.nativeGenerate(InferenceRouter.buildChatPrompt(specSys, specUser), 384, 0.3f, object : LlamaTokenCallback {
+                                override fun onTokenBytes(utf8Bytes: ByteArray) {
+                                    sRaw.write(utf8Bytes); val t = sRaw.toString(Charsets.UTF_8.name()); sAcc.setLength(0); sAcc.append(t); updateMessageBody(specId, t)
+                                }
+                                override fun onStatus(status: String) { if (sAcc.isEmpty()) updateMessageBody(specId, "[$status]") }
+                            })
+                        }
+                        if (sAcc.isNotEmpty()) councilContext = "$councilContext\n\n[${midNode.uppercase()}]\n$sAcc"
+                    }
+
                     val veritasId = UUID.randomUUID().toString()
                     val vAcc = StringBuilder()
                     withContext(Dispatchers.Main) {
@@ -480,14 +577,14 @@ class MainActivity : ComponentActivity() {
                             messages = uiState.messages + ChatMessage(
                                 id = veritasId,
                                 role = "veritas",
-                                header = "COUNCIL PASS 2 — ADVERSARIAL AUDIT (Zero-VRAM)",
+                                header = "COUNCIL AUDIT — ADVERSARIAL CRITIQUE (Zero-VRAM)",
                                 body = "Auditing draft against ${hits.size} FTS5 chunks...",
                                 citations = hits
                             )
                         )
                     }
-                    val auditSys = "${nodes.buildAuditDirective()}\n\nEVIDENCE:\n$ragBlock"
-                    val auditUser = "USER QUERY: $query\n\nDRAFT RESPONSE:\n$acc"
+                    val auditSys = "${nodes.buildVeritasAuditDirective()}\n\nEVIDENCE:\n$ragBlock"
+                    val auditUser = "USER QUERY: $query\n\nDRAFT RESPONSE:\n$councilContext"
                     if (uiState.mode == ExecutionMode.SOVEREIGN_LAN) {
                         InferenceRouter.callSovereignLan(
                             baseUrl = uiState.lanUrl,
@@ -520,8 +617,12 @@ class MainActivity : ComponentActivity() {
                             }
                         )
                         if (vAcc.isEmpty() && vRet.isNotBlank()) {
+                            vAcc.append(vRet)
                             updateMessageBody(veritasId, vRet)
                         }
+                    }
+                    if (uiState.saveCouncilToNotes && vAcc.isNotEmpty()) {
+                        store.addPrivateNote("COUNCIL VERDICT [Q=${query.take(80)}]: ${vAcc.toString().take(600)}", uiState.activeLens)
                     }
                 }
             } catch (e: Exception) {

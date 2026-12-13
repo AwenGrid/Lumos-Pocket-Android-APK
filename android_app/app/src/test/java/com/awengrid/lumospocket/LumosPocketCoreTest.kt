@@ -1,14 +1,20 @@
 package com.awengrid.lumospocket
 
+import com.awengrid.lumospocket.core.AssociatorReranker
 import com.awengrid.lumospocket.core.DeviceGuard
 import com.awengrid.lumospocket.core.Fts5Sanitizer
+import com.awengrid.lumospocket.core.FtsHit
 import com.awengrid.lumospocket.core.InferenceRouter
 import com.awengrid.lumospocket.core.LogQuaternion
+import com.awengrid.lumospocket.core.MobilePrivateNote
 import com.awengrid.lumospocket.core.NodeRegistry
+import com.awengrid.lumospocket.core.Octonion
 import com.awengrid.lumospocket.core.PocketCrypto
+import com.awengrid.lumospocket.core.PocketSyncClient
 import com.awengrid.lumospocket.core.Quaternion
 import com.awengrid.lumospocket.core.UreOpcode
 import com.awengrid.lumospocket.core.UreVm
+import com.awengrid.lumospocket.core.WitnessMobileGate
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -110,5 +116,57 @@ class LumosPocketCoreTest {
         val res = reg.scoreUrgency("Regulus alignment confirms hopfion quaternionic lock", "lumos")
         assertTrue(res.triggered)
         assertTrue(res.score >= 27)
+    }
+
+    @Test
+    fun testAssociatorRerankerProtectsExactAnchors() {
+        val cands = listOf(
+            FtsHit("knowledge", "0", "Unrelated grocery shopping list apples bananas.", "{}", -1.0),
+            FtsHit("knowledge", "1", "Regulus quaternionic hopfion harmonic alignment Paper VII.", "{}", -0.9),
+            FtsHit("knowledge", "2", "Patent US11354666B1 exact archival entry.", "{}", -1.1)
+        )
+        val ranked = AssociatorReranker.rerank(
+            candidates = cands,
+            query = "Regulus hopfion US11354666B1",
+            nodeBiasTerms = listOf("quaternionic", "harmonic", "alignment"),
+            crossSectorTerms = listOf("regulus", "hopfion", "paper"),
+            topK = 3
+        )
+        assertEquals(3, ranked.size)
+        // Triadic aligned chunk outranks unrelated noise
+        val idxAligned = ranked.indexOfFirst { it.ledgerIdx == "1" }
+        val idxNoise = ranked.indexOfFirst { it.ledgerIdx == "0" }
+        assertTrue(idxAligned < idxNoise)
+    }
+
+    @Test
+    fun testOctonionMoufangAlternativityAndWitnessMobileGate() {
+        val x = Octonion(Quaternion(0.5, 0.2, -0.3, 0.4), Quaternion(-0.1, 0.4, 0.2, -0.3)).normalized()
+        val y = Octonion(Quaternion(-0.3, 0.4, 0.1, -0.2), Quaternion(0.5, -0.2, 0.3, 0.1)).normalized()
+        val z = Octonion(Quaternion(0.2, -0.1, 0.6, 0.2), Quaternion(0.3, 0.1, -0.4, 0.2)).normalized()
+        // Moufang alternativity: [x,x,y] == 0 and [x,y,y] == 0
+        assertTrue(Octonion.associator(x, x, y).norm() < 1e-12)
+        assertTrue(Octonion.associator(x, y, y).norm() < 1e-12)
+        // Genuine non-associativity on distinct octonions: [x,y,z] != 0
+        assertTrue(Octonion.associator(x, y, z).norm() > 1e-4)
+
+        val vm = UreVm()
+        val verdict = WitnessMobileGate.verify(vm, stepIndex = 1, cryptoSelfTestOk = PocketCrypto.verifyRfc8439TestVector())
+        assertTrue(verdict.allPassed)
+        assertEquals(6, verdict.stagesPassed)
+    }
+
+    @Test
+    fun testPocketSyncSignedUplinkSpcsAndSsrfBlock() {
+        val notes = listOf(MobilePrivateNote("n1", "1700000000", "lumos", "Field note from Pixel 8a"))
+        val (payload, root) = PocketSyncClient.buildSignedUplinkPayload(notes)
+        assertEquals(64, root.length)
+        assertTrue(payload.contains("\"spcs_merkle_root\":\"$root\""))
+        assertTrue(payload.contains("""{"lens":"lumos","note_id":"n1","text":"Field note from Pixel 8a"}"""))
+
+        // Public IP must be blocked before any socket opens
+        val blocked = PocketSyncClient.pushNotesToPc("http://8.8.8.8:8765", "tok", notes)
+        assertFalse(blocked.ok)
+        assertTrue(blocked.message.contains("SSRF BLOCK"))
     }
 }
