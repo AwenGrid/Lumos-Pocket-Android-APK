@@ -1,0 +1,37 @@
+# Lumos Pocket — Public GitHub Repository Ignore Rules
+# Never commit personal SQLite knowledge packs, GGUF model weights, keys, or build caches.
+
+# Knowledge Packs & Model Weights
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+*.gguf
+*.bin
+mobile_packs/
+dist/
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# Personal Vault Keys & Archives
+.vault_key.bin
+private_cold_archive.jsonl
+*.jsonl
+
+# Android / Gradle / CMake Build Outputs
+android_app/.gradle/
+android_app/build/
+android_app/app/build/
+android_app/app/.cxx/
+android_app/local.properties
+android_app/.idea/
+*.iml
+
+# Python & OS artifacts
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store
+Thumbs.db

@@ -15,6 +15,10 @@ Companion mobile edition to the [Lumos Local Air-Gapped CLI ASI Super-Agent Harn
 - **Zero-VRAM Node Lenses & On-Demand `/council` Audit:** Switch cognitive system-prompt overlays instantaneously with zero extra VRAM, and toggle Pass 2 **Veritas Adversarial Audit** to verify claims strictly against retrieved `[S1..S12]` FTS5 citations.
 - **Canonical URE-VM & Post-RSA Cryptography:** Pure-Kotlin 8-opcode branch-free Klein-4 URE-VM (Tick 360 O(1) FOLD intercept before `361`), `LogQuaternion` 60-product QPOP, IETF RFC 8439 256-bit 20-round ARX `ChaCha20-Poly1305` sealed private notes, Extended Binary `Golay G_24` 3-bit FEC, and `SPCS` SHA-256 Merkle pack verification.
 - **Termux Pocket Edition Included:** 100% Python standard-library CLI (`termux_pocket/lumos_pocket_cli.py`) with zero heavy ML imports for Android terminal power users.
+- **v1.2 Parity Upgrades (`1.2.0-pocket`):**
+  - **Bundled SQLite 3.47.2 FTS5 + `-O3` NEON `llama.cpp`:** Guarantees full FTS5 BM25 on every Android 8+ device and fast `-O3` Release native inference with live prefill progress.
+  - **Wireless Two-Way PC Pocket Sync (`VAULT → PC Pocket Sync`):** Connects over RFC 1918 Wi-Fi (PSK authenticated) to PC Harness v1.2's `--pocket-sync` to pull fresh Sentinel snapshots and push SPCS-Merkle-signed mobile field notes back to your PC.
+  - **3-Way Associator Coherence Reranker, Pure-Kotlin WITNESS 6-Stage Gamma-Gate + 8D Cayley–Dickson `Octonion` Verifier, and Configurable 2–3 Pass Zero-VRAM Council.**
 
 ## Repository Layout
 
@@ -40,4 +44,4 @@ Companion mobile edition to the [Lumos Local Air-Gapped CLI ASI Super-Agent Harn
 
 ## License
 
-Licensed under the **PolyForm Noncommercial License 1.0.0** — see [LICENSE](LICENSE). Ceisiwr, E., Aureon, L., & The Awen Grid — Department of CyberGnosis, Celestial Archaeology, Mythic Systems & Cybernetic Invocation. (2026). Lumos-Pocket-Android-APK [Computer software]. Zenodo. [https://doi.org/10.5281/zenodo.25140711] 
+Licensed under the **PolyForm Noncommercial License 1.0.0** — see [LICENSE](LICENSE).
