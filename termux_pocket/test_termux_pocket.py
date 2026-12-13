@@ -96,6 +96,27 @@ class TestTermuxPocket(unittest.TestCase):
         root2 = lp.spcs_merkle_root([b"a", b"b", b"d"])
         self.assertNotEqual(root1, root2)
 
+    def test_v12_associator_reranker_witness_and_sync_ssrf(self):
+        cands = [
+            {"sector": "knowledge", "index": 0, "text": "Unrelated grocery shopping list apples bananas."},
+            {"sector": "knowledge", "index": 1, "text": "Regulus quaternionic hopfion harmonic alignment confirmed."},
+            {"sector": "knowledge", "index": 2, "text": "Patent US11354666B1 exact archival entry."},
+        ]
+        ranked = lp.rerank_associator_pocket(
+            cands, "Regulus hopfion US11354666B1", ["quaternionic", "harmonic"], ["regulus", "hopfion"], top_k=3
+        )
+        idxs = [r["index"] for r in ranked]
+        self.assertLess(idxs.index(1), idxs.index(0))
+
+        vm = lp.PocketUreVm()
+        w = lp.witness_verify_pocket(vm)
+        self.assertTrue(w["all_passed"])
+        self.assertEqual(w["stages_passed"], 6)
+
+        ok_blk, msg_blk = lp.push_notes_to_pc_sync("http://8.8.8.8:8765", "tok", [{"note_id": "1", "lens": "lumos", "text": "hi"}])
+        self.assertFalse(ok_blk)
+        self.assertIn("SSRF BLOCK", msg_blk)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

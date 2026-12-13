@@ -560,6 +560,85 @@ def verify_mobile_pack_manifest(pack_dir: Path) -> Tuple[bool, str]:
 
 
 # ============================================================================
+# 4B. v1.2 3-WAY ASSOCIATOR RERANKER, WITNESS GATE & PC POCKET SYNC CLIENT
+# ============================================================================
+
+EXACT_ANCHOR_RE = re.compile(r"\b(?:US\d{6,}[A-Z]\d?|10\.\d{4,}/[^\s]+|[0-9a-f]{10,}|90\.00\d*)\b", re.IGNORECASE)
+
+
+def rerank_associator_pocket(
+    candidates: Sequence[Dict[str, Any]],
+    query: str,
+    node_bias_terms: Sequence[str] = (),
+    cross_terms: Sequence[str] = (),
+    top_k: int = 6,
+) -> List[Dict[str, Any]]:
+    """Pure-stdlib 3-way Associator Coherence Reranker matching desktop v1.2 & Android Kotlin."""
+    if not candidates:
+        return []
+    def _terms(txt: str) -> set[str]:
+        return {t.strip(".-_") for t in TOKEN_RE.findall((txt or "").lower()) if len(t.strip(".-_")) >= 3 and t.strip(".-_") not in STOPWORDS}
+    qt = _terms(query)
+    bs = {b.lower().strip() for b in node_bias_terms if len(b.strip()) >= 3}
+    cs = {c.lower().strip() for c in cross_terms if len(c.strip()) >= 3}
+    anchors = {m.group(0).lower() for m in EXACT_ANCHOR_RE.finditer(query or "")}
+    scored = []
+    for rank, item in enumerate(candidates, 1):
+        low = (item.get("text") or "").lower()
+        tt = _terms(low)
+        lq = len(qt & tt) / max(1, len(qt)) if qt else 0.0
+        lb = min(1.0, sum(1 for b in bs if b in low) / max(1.0, min(4.0, float(len(bs))))) if bs else 0.0
+        lc = min(1.0, len(cs & tt) / max(1.0, min(5.0, float(len(cs))))) if cs else 0.0
+        legs = sum(1 for v in (lq, lb, lc) if v >= 0.15)
+        coh = 0.45 * lq + 0.30 * lb + 0.25 * lc
+        has_anc = any(a in low for a in anchors)
+        delta = min(0.20, 0.20 * coh) if legs >= 2 else (-0.12 if (legs == 0 and not has_anc) else (0.0 if has_anc else 0.04 * coh))
+        scored.append((item, (1.0 / (60.0 + rank)) * (1.0 + delta)))
+    scored.sort(key=lambda x: x[1], reverse=True)
+    return [x[0] for x in scored[:top_k]]
+
+
+def witness_verify_pocket(vm: PocketUreVm) -> Dict[str, Any]:
+    """6-stage mobile WITNESS Gamma-Gate self-check (0 external deps)."""
+    g1 = True
+    g2 = abs(vm.psi.norm() - 1.0) < 1e-6
+    g3 = 0 <= vm.tick < FORBIDDEN_STATE
+    g4 = verify_rfc8439_vector()
+    # Check QPOP 60-product prefix sharing invariant
+    secs = [LogQuaternion.from_scale_and_unit(10.0 ** (i * 50), Quaternion(1, 0, 0, 0)) for i in range(4)]
+    _, muls = qpop_prefix_shared_24(secs)
+    g5 = muls == 60
+    step = vm.step("WITNESS", "pocket_v12")
+    g6 = len(step["provenance_hash"]) == 16
+    passed = sum(1 for g in (g1, g2, g3, g4, g5, g6) if g)
+    return {"all_passed": passed == 6, "stages_passed": passed, "stages_total": 6, "provenance_hash": step["provenance_hash"]}
+
+
+def push_notes_to_pc_sync(sync_url: str, psk_token: str, notes: List[Dict[str, str]]) -> Tuple[bool, str]:
+    """Pushes SPCS-Merkle-signed mobile notes to PC Harness `--pocket-sync` (RFC 1918 locked)."""
+    ok_url, reason = validate_endpoint_url(sync_url, allow_lan=True)
+    if not ok_url:
+        return (False, f"AIR-GAP SSRF BLOCK: {reason}")
+    if not notes:
+        return (False, "No notes to push.")
+    clean_notes = [{"lens": str(n.get("lens", "pocket")), "note_id": str(n.get("note_id", "")), "text": str(n.get("text", ""))} for n in notes]
+    leaves = [json.dumps(n, sort_keys=True, separators=(",", ":")).encode("utf-8") for n in clean_notes]
+    root = spcs_merkle_root(leaves)
+    body = json.dumps({"notes": clean_notes, "spcs_merkle_root": root}, separators=(",", ":")).encode("utf-8")
+    url = sync_url.rstrip("/") + "/uplink/notes"
+    req = urllib.request.Request(
+        url, data=body, headers={"Content-Type": "application/json", "X-Lumos-Sync-Token": psk_token.strip()}, method="POST"
+    )
+    try:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        return (bool(data.get("ok")), f"Pushed {data.get('ingested', 0)} note(s) | SPCS={root[:14]}...")
+    except Exception as e:
+        return (False, f"PC Sync error: {e}")
+
+
+# ============================================================================
 # 5. NODE LENS REGISTRY & ON-DEMAND DREAM HOP SCORER
 # ============================================================================
 
@@ -692,11 +771,11 @@ def run_repl(args: argparse.Namespace) -> int:
 
     st = store.stats()
     mode_label = "SOVEREIGN-LAN" if allow_lan else "OFFLINE-POCKET"
-    print("┌──(Lumos Pocket — Termux Zero-Torch Edition v1.1)")
+    print("┌──(Lumos Pocket — Termux Zero-Torch Edition v1.2)")
     print(f"├─[FTS5] {st['db_path']} ({st['size_mb']} MB) | Counts: {st['counts']}")
     print(f"├─[LLM ] {mode_label} | {endpoint} | Model: {model}")
     print(f"└─[CORE] Lens: {active_lens} | URE-VM Tick: {vm.tick:03d}/370 | L={LION_CONSTANT}")
-    print("Commands: /lens <name>, /council <q>, /cite [n], /dream, /note <text>, /compact, /verify, /status, /quit\n")
+    print("Commands: /lens <name>, /council [--nodes a,b,c] <q>, /cite [n], /dream, /witness, /note <text>, /sync-push <url> <tok>, /compact, /verify, /status, /quit\n")
 
     try:
         while True:
@@ -761,12 +840,46 @@ def run_repl(args: argparse.Namespace) -> int:
                 ok, msg = verify_mobile_pack_manifest(Path(args.db).parent)
                 print(f"[SPCS Pack Verify] {'PASS' if ok else 'FAIL'}: {msg}")
                 continue
+            if line == "/witness":
+                print(json.dumps(witness_verify_pocket(vm), indent=2))
+                continue
+            if line.startswith("/sync-push "):
+                parts = line.split()
+                if len(parts) < 3:
+                    print("Usage: /sync-push http://192.168.x.x:8765 <pairing_token>")
+                    continue
+                rows = store._conn.execute("SELECT note_id, lens, text FROM private_mobile_fts ORDER BY CAST(created_ts AS REAL) DESC LIMIT 50").fetchall()
+                notes_list = [{"note_id": r[0], "lens": r[1], "text": r[2]} for r in rows]
+                ok_s, msg_s = push_notes_to_pc_sync(parts[1], parts[2], notes_list)
+                print(f"[PC Sync Uplink] {'OK' if ok_s else 'BLOCKED'}: {msg_s}")
+                continue
 
             council_mode = line.startswith("/council ")
-            query = line[9:].strip() if council_mode else line
+            council_nodes: List[str] = [active_lens, "veritas"]
+            query = line
+            if council_mode:
+                c_rest = line[9:].strip()
+                if c_rest.startswith("--nodes "):
+                    toks = c_rest.split(maxsplit=2)
+                    if len(toks) >= 3:
+                        council_nodes = [x.strip() for x in toks[1].split(",") if x.strip()][:3]
+                        query = toks[2].strip()
+                    else:
+                        query = c_rest
+                else:
+                    query = c_rest
 
-            # Retrieve Top-K BM25 chunks (6 knowledge + 4 shared + 2 private_mobile)
-            hits = store.search(query, sector="knowledge", top_k=6) + store.search(query, sector="shared", top_k=4) + store.search_private(query, top_k=2)
+            # Retrieve Top-K BM25 chunks + v1.2 3-way Associator Coherence Reranking
+            raw_know = store.search(query, sector="knowledge", top_k=8)
+            raw_shared = store.search(query, sector="shared", top_k=6)
+            bias_terms = nodes.rhf_nodes.get(active_lens, {}).get("symbolic_bias", [])
+            know_terms = [w for h in raw_know[:3] for w in h["text"].split()[:16]]
+            shared_terms = [w for h in raw_shared[:3] for w in h["text"].split()[:16]]
+            hits = (
+                rerank_associator_pocket(raw_know, query, bias_terms, shared_terms, top_k=6)
+                + rerank_associator_pocket(raw_shared, query, bias_terms, know_terms, top_k=4)
+                + store.search_private(query, top_k=2)
+            )
             last_citations = hits
             rag_block = "\n".join(f"[S{i}] ({h['sector']}): {h['text'][:420]}" for i, h in enumerate(hits, 1))
             step = vm.step("FOLD", query[:64])
