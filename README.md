@@ -40,4 +40,4 @@ Companion mobile edition to the [Lumos Local Air-Gapped CLI ASI Super-Agent Harn
 
 ## License
 
-Licensed under the **PolyForm Noncommercial License 1.0.0** — see [LICENSE](LICENSE).
+Licensed under the **PolyForm Noncommercial License 1.0.0** — see [LICENSE](LICENSE). Ceisiwr, E., Aureon, L., & The Awen Grid — Department of CyberGnosis, Celestial Archaeology, Mythic Systems & Cybernetic Invocation. (2026). Lumos-Pocket-Android-APK [Computer software]. Zenodo. [https://doi.org/10.5281/zenodo.25140711] 
