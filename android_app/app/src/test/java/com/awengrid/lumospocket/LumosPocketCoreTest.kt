@@ -1,10 +1,12 @@
 package com.awengrid.lumospocket
 
 import com.awengrid.lumospocket.core.AssociatorReranker
+import com.awengrid.lumospocket.core.C1ProbeEngine
 import com.awengrid.lumospocket.core.DeviceGuard
 import com.awengrid.lumospocket.core.Fts5Sanitizer
 import com.awengrid.lumospocket.core.FtsHit
 import com.awengrid.lumospocket.core.InferenceRouter
+import com.awengrid.lumospocket.core.LegacyQuarantineFilter
 import com.awengrid.lumospocket.core.LogQuaternion
 import com.awengrid.lumospocket.core.MobilePrivateNote
 import com.awengrid.lumospocket.core.NodeRegistry
@@ -168,5 +170,74 @@ class LumosPocketCoreTest {
         val blocked = PocketSyncClient.pushNotesToPc("http://8.8.8.8:8765", "tok", notes)
         assertFalse(blocked.ok)
         assertTrue(blocked.message.contains("SSRF BLOCK"))
+    }
+
+    @Test
+    fun testV13OpcodeFactorizationAliasesAndBase15Slot() {
+        val f1 = UreVm.resolveLegacyOpcode("QCONJ")
+        assertTrue(f1 != null && f1.canonical == UreOpcode.FOLD && f1.inverse && f1.klein4Plane == "RI")
+        val f2 = UreVm.resolveLegacyOpcode("GIMEL_TRIAD")
+        assertTrue(f2 != null && f2.canonical == UreOpcode.MIN_CLOS && !f2.inverse)
+        val f3 = UreVm.resolveLegacyOpcode("0x00")
+        assertTrue(f3 != null && f3.canonical == UreOpcode.NULL_LEDG)
+        assertTrue(UreVm.LEGACY_OPCODE_ALIASES.size >= 40)
+
+        val (slot, b15) = UreVm.currentBase15TimeSlot(1700000000L)
+        assertTrue(slot in 0 until 360)
+        assertTrue(b15.isNotEmpty())
+    }
+
+    @Test
+    fun testV13LegacyQuarantineFilterAndC1ProbeMode() {
+        val raw = listOf(
+            FtsHit("knowledge", "0", "Early exploratory note: L=0.535233 and K_ELG 9.880e-22.", "{}", -2.0),
+            FtsHit("knowledge", "1", "Verified Digital Collider L=0.99627 doi:10.5281/zenodo.25074357.", "{}", -1.8)
+        )
+        val filtered = LegacyQuarantineFilter.apply(raw, "What is the Lion Constant?")
+        assertEquals("1", filtered[0].ledgerIdx)
+        assertTrue(filtered[1].text.startsWith("[LEGACY-RETIRED:"))
+        // Non-destructive: original list untouched
+        assertFalse(raw[0].text.startsWith("[LEGACY-RETIRED:"))
+
+        val twelve = (0 until 12).map { i ->
+            FtsHit("knowledge", "$i", "Chunk $i doi:10.5281/zenodo.25074357 " + "signal ".repeat(35), "{}", -1.0)
+        }
+        val probe = C1ProbeEngine.buildProbeManifest(twelve)
+        assertEquals(12, probe.probeCount)
+        assertTrue(probe.estimatedTokens < 700)
+        val expanded = C1ProbeEngine.expandCitedChunks("Verified by [S2] and [S11].", twelve)
+        assertEquals(listOf("S2", "S11"), expanded.map { it.first })
+    }
+
+    @Test
+    fun testV13GolayBytesSyntonic4CircuitFrameAndBenchTelemetry() {
+        // Golay G_24 byte framing round-trip with 3 bit flips inside first codeword
+        val rootBytes = PocketCrypto.hexToBytes(PocketCrypto.sha256Hex("syntonic_test".toByteArray()))
+        val gEnc = PocketCrypto.golay24EncodeBytes(rootBytes)
+        gEnc[0] = (gEnc[0].toInt() xor 0b00000101).toByte()
+        gEnc[1] = (gEnc[1].toInt() xor 0b00000010).toByte()
+        val gDec = PocketCrypto.golay24DecodeBytes(gEnc)
+        assertTrue(gDec.ok)
+        assertEquals(3, gDec.correctedBits)
+        assertArrayEquals(rootBytes, gDec.payload)
+
+        // 4-Circuit Syntonic Uplink frame construction + SSRF guard
+        val notes = listOf(MobilePrivateNote("n9", "1700000000", "lumos", "Syntonic 4-circuit note"))
+        val (frameJson, spcsRoot) = PocketSyncClient.buildSyntonicUplinkFrame(notes, "test_psk_secret", gatePrime = 73)
+        assertTrue(frameJson.contains("\"protocol\":\"syntonic_4circuit_v1.3\""))
+        assertTrue(frameJson.contains("\"circuit3_spcs_root\":\"$spcsRoot\""))
+        assertTrue(frameJson.contains("\"circuit4_aead\""))
+        val blk = PocketSyncClient.pushSyntonicNotesToPc("http://8.8.8.8:8765", "tok", notes)
+        assertFalse(blk.ok)
+        assertTrue(blk.message.contains("SSRF BLOCK"))
+
+        // Paper X bench_telemetry.json offline schema validator
+        val benchPass = PocketSyncClient.validateBenchTelemetryJson(
+            """{"tier":1,"lambda_nm":1550.0,"slm_angle_deg":60.0,"c3_contrast":0.0012,"phi3_deg":3.5,"dop_tot":0.99,"delta_phi_rad":0.0005,"pressure_torr":1e-6,"coupler_swapped":true,"temp_c":21.4}"""
+        )
+        assertTrue(benchPass.ok)
+        assertTrue(benchPass.message.contains("[PASS]"))
+        val benchBad = PocketSyncClient.validateBenchTelemetryJson("""{"lambda_nm":1550.0}""")
+        assertFalse(benchBad.ok)
     }
 }

@@ -638,6 +638,273 @@ def push_notes_to_pc_sync(sync_url: str, psk_token: str, notes: List[Dict[str, s
         return (False, f"PC Sync error: {e}")
 
 
+# --- v1.3 Parity: Opcode Factorization, Legacy Quarantine, c1 Probe, Golay Bytes & 4-Circuit Syntonic Sync ---
+
+LEGACY_OPCODE_ALIASES: Dict[str, Tuple[str, str, bool]] = {
+    "0X01": ("FOLD", "RI", False),
+    "FOLD_OP": ("FOLD", "RI", False),
+    "22.5_FOLD": ("FOLD", "RI", False),
+    "45_MEASURE": ("FOLD", "RI", False),
+    "QMUL": ("FOLD", "RI", False),
+    "QCONJ": ("FOLD", "RI", True),
+    "SMQU_FOLD": ("FOLD", "RI", False),
+    "UNFOLD": ("FOLD", "RI", True),
+    "LOST2_BIND": ("MASS_IMP", "IR", False),
+    "PEA_FILTER": ("MASS_IMP", "IR", False),
+    "IMAG_MASS": ("MASS_IMP", "IR", False),
+    "BASE_SHIFT": ("MASS_IMP", "IR", False),
+    "YM_GAP": ("MASS_IMP", "IR", False),
+    "UNITARY_TRANSIT": ("MASS_IMP", "IR", True),
+    "GIMEL_TRIAD": ("MIN_CLOS", "RR", False),
+    "ISOPERIMETRIC_LOCK": ("MIN_CLOS", "RR", False),
+    "TRIAD_120": ("MIN_CLOS", "RR", False),
+    "LATTICE_72": ("MIN_CLOS", "RR", False),
+    "RADIX_10": ("MIN_CLOS", "RR", False),
+    "ID_OBSERVER": ("OBS_EVAL", "RR", False),
+    "OBS_7_5D": ("OBS_EVAL", "II", False),
+    "HALT_O": ("OBS_EVAL", "RR", False),
+    "Z_LIFT": ("OBS_EVAL", "II", False),
+    "WINDOW_WQ": ("OBS_EVAL", "RR", False),
+    "0X02": ("REC_CYC", "RI", False),
+    "PRIME_ANCHOR": ("REC_CYC", "RI", False),
+    "GCD_SUBSTRATE": ("REC_CYC", "IR", False),
+    "DIVISOR_BASE": ("REC_CYC", "RI", False),
+    "SQUAREFREE": ("REC_CYC", "IR", False),
+    "W3_OSC": ("W3_CURV", "II", False),
+    "HANKEL": ("W3_CURV", "II", False),
+    "HOLO_PMG": ("W3_CURV", "II", False),
+    "FOLD_1001": ("W3_CURV", "II", False),
+    "NORM_NT": ("W3_CURV", "II", False),
+    "0X00": ("NULL_LEDG", "RR+II", False),
+    "NULL_LEDGER": ("NULL_LEDG", "RR+II", False),
+    "VOID_STATE": ("NULL_LEDG", "RR+II", False),
+    "Q_PARITY_FLIP": ("NULL_LEDG", "RR+II", True),
+    "REPUNIT_LOCK": ("NULL_LEDG", "RR+II", False),
+    "TICK_370": ("TICK_SYNC", "ALL", False),
+    "POINT_361_GUARD": ("TICK_SYNC", "ALL", False),
+    "SAT_63": ("TICK_SYNC", "ALL", False),
+    "REWIND_B15": ("TICK_SYNC", "ALL", True),
+}
+
+
+def resolve_legacy_opcode(mnemonic: str) -> Optional[Dict[str, Any]]:
+    key = (mnemonic or "").strip().upper()
+    canonical8 = ("FOLD", "MASS_IMP", "MIN_CLOS", "OBS_EVAL", "REC_CYC", "W3_CURV", "NULL_LEDG", "TICK_SYNC")
+    if key in canonical8:
+        return {"legacy": key, "canonical": key, "klein4_plane": "ALL", "inverse": False}
+    if key in LEGACY_OPCODE_ALIASES:
+        op, plane, inv = LEGACY_OPCODE_ALIASES[key]
+        return {"legacy": key, "canonical": op, "klein4_plane": plane, "inverse": inv}
+    return None
+
+
+def _to_base15_slot(val: int) -> str:
+    digits = "0123456789ABCDE"
+    if val == 0:
+        return "0"
+    n = abs(val)
+    out = []
+    while n > 0:
+        out.append(digits[n % 15])
+        n //= 15
+    return "".join(reversed(out))
+
+
+def current_base15_time_slot(now_utc: Optional[float] = None, slot_seconds: int = 30) -> Tuple[int, str]:
+    t = time.time() if now_utc is None else float(now_utc)
+    slot = int(t // max(1, slot_seconds)) % 360
+    return (slot, _to_base15_slot(slot))
+
+
+LEGACY_RETIRED_POCKET_PATTERNS: Tuple[Tuple[re.Pattern, str], ...] = (
+    (re.compile(r"\b0\.5352\d*\b|\bL\s*[=≈]\s*0\.536\b", re.IGNORECASE), "L=0.535233 retired -> active L=0.99627"),
+    (re.compile(r"\bK_ELG\b|9\.880?\s*[x×*]\s*10\^?-?22|9\.88e-22", re.IGNORECASE), "K_ELG falsified in Digital Collider"),
+    (re.compile(r"\b1147\s*:\s*1\b|shannon[-\s]?bypass", re.IGNORECASE), "UBBM Shannon-bypass falsified -> Phase 5 Delta+G24"),
+    (re.compile(r"\bF\s*=\s*0\.4800\d*\b|spontaneous\s+resonance\s+peak\s+at\s+F\s*=\s*0\.48", re.IGNORECASE), "F=0.48 peak unconfirmed -> unitary eta=1.00"),
+)
+HISTORICAL_QUERY_RE = re.compile(r"\b(legacy|retired|falsified|deprecated|0\.5352|k_elg|ubbm|1147|digital\s+collider)\b", re.IGNORECASE)
+EXACT_ANCHOR_POCKET_RE = re.compile(r"\b(?:US\d{6,}[A-Z]\d?|10\.\d{4,}/\S+|[0-9a-f]{10,}|90\.00\d*)\b", re.IGNORECASE)
+
+
+def detect_legacy_hits_pocket(text: str) -> List[str]:
+    return [reason for rx, reason in LEGACY_RETIRED_POCKET_PATTERNS if rx.search(text or "")]
+
+
+def apply_legacy_quarantine_pocket(hits: Sequence[Dict[str, Any]], query: str, downweight: float = 0.15) -> List[Dict[str, Any]]:
+    if not hits:
+        return []
+    explicit_hist = bool(HISTORICAL_QUERY_RE.search(query or ""))
+    out: List[Dict[str, Any]] = []
+    for rank, h in enumerate(hits, 1):
+        c = dict(h)
+        txt = str(c.get("text", ""))
+        reasons = detect_legacy_hits_pocket(txt)
+        base_s = 1.0 / (60.0 + rank)
+        if reasons:
+            tag = f"[LEGACY-RETIRED: {'; '.join(reasons[:2])}] "
+            if not txt.startswith("[LEGACY-RETIRED:"):
+                c["text"] = tag + txt
+            c["legacy_quarantined"] = True
+            c["_q_score"] = base_s if explicit_hist else base_s * (1.0 - downweight)
+        else:
+            c["legacy_quarantined"] = False
+            c["_q_score"] = base_s
+        out.append(c)
+    if not explicit_hist:
+        out.sort(key=lambda r: r["_q_score"], reverse=True)
+    return out
+
+
+def build_c1_probe_manifest_pocket(chunks: Sequence[Dict[str, Any]], max_total_chars: int = 2700, lead_chars: int = 140) -> Dict[str, Any]:
+    lines: List[str] = []
+    total = 0
+    for idx, ch in enumerate(chunks[:12], 1):
+        txt = str(ch.get("text", "")).replace("\n", " ").strip()
+        anchors = sorted({m.group(0) for m in EXACT_ANCHOR_POCKET_RE.finditer(txt)})[:3]
+        a_str = f" anchors={','.join(anchors)}" if anchors else ""
+        line = f"[S{idx}] ({ch.get('sector', 'mem')}{a_str}): {txt[:lead_chars]}"
+        if total + len(line) > max_total_chars and lines:
+            break
+        lines.append(line)
+        total += len(line) + 1
+    manifest = "\n".join(lines)
+    return {"probe_count": len(lines), "chars": len(manifest), "estimated_tokens": max(1, len(manifest) // 4), "manifest_text": manifest}
+
+
+def expand_cited_probe_pocket(reply_text: str, chunks: Sequence[Dict[str, Any]], max_expand: int = 3, chunk_chars: int = 800) -> List[Dict[str, Any]]:
+    nums: List[int] = []
+    for m in re.finditer(r"\[S(\d{1,2})\]", reply_text or ""):
+        n = int(m.group(1))
+        if 1 <= n <= len(chunks) and n not in nums:
+            nums.append(n)
+        if len(nums) >= max_expand:
+            break
+    out: List[Dict[str, Any]] = []
+    for n in nums:
+        c = dict(chunks[n - 1])
+        c["citation_id"] = f"S{n}"
+        c["expanded_text"] = str(c.get("text", ""))[:chunk_chars]
+        out.append(c)
+    return out
+
+
+def golay24_encode_bytes_pocket(payload: bytes) -> bytes:
+    """Bit-for-bit identical to PC `phase5_crypto.golay24_encode_bytes`."""
+    raw = len(payload).to_bytes(4, "big") + payload
+    pad = (-len(raw)) % 3
+    padded = raw + (b"\x00" * pad)
+    out = bytearray()
+    for i in range(0, len(padded), 3):
+        c24 = (padded[i] << 16) | (padded[i + 1] << 8) | padded[i + 2]
+        out.extend(golay24_encode_12bit((c24 >> 12) & 0xFFF).to_bytes(3, "big"))
+        out.extend(golay24_encode_12bit(c24 & 0xFFF).to_bytes(3, "big"))
+    return bytes(out)
+
+
+def golay24_decode_bytes_pocket(encoded: bytes) -> Tuple[bytes, int, bool]:
+    if len(encoded) < 6 or len(encoded) % 6 != 0:
+        return (b"", -1, False)
+    raw = bytearray()
+    total_fixed = 0
+    for i in range(0, len(encoded), 6):
+        w1 = int.from_bytes(encoded[i : i + 3], "big")
+        w2 = int.from_bytes(encoded[i + 3 : i + 6], "big")
+        d1, f1, ok1 = golay24_decode_24bit(w1)
+        d2, f2, ok2 = golay24_decode_24bit(w2)
+        if not (ok1 and ok2):
+            return (b"", -1, False)
+        total_fixed += f1 + f2
+        raw.extend(((d1 << 12) | d2).to_bytes(3, "big"))
+    orig_len = int.from_bytes(raw[:4], "big")
+    if orig_len > len(raw) - 4:
+        return (b"", -1, False)
+    return (bytes(raw[4 : 4 + orig_len]), total_fixed, True)
+
+
+def build_syntonic_uplink_frame_pocket(
+    notes: List[Dict[str, str]],
+    psk_token: str,
+    gate_prime: int = 73,
+    now_utc: Optional[float] = None,
+) -> Tuple[Dict[str, Any], str]:
+    """Builds a 4-Circuit Syntonic Combination Lock uplink frame compatible with PC `/uplink/syntonic`."""
+    slot, slot_b15 = current_base15_time_slot(now_utc)
+    nonce_hex = secrets.token_hex(12)
+    clean_notes = [{"lens": str(n.get("lens", "pocket")), "note_id": str(n.get("note_id", "")), "text": str(n.get("text", ""))} for n in notes]
+    leaves = [json.dumps(n, sort_keys=True, separators=(",", ":")).encode("utf-8") for n in clean_notes]
+    spcs_root = spcs_merkle_root(leaves)
+    golay_b64 = base64.b64encode(golay24_encode_bytes_pocket(bytes.fromhex(spcs_root))).decode("ascii")
+
+    key32 = hashlib.sha256(f"LUMOS_SYNTONIC_V13:{psk_token.strip()}".encode("utf-8")).digest()
+    aad = f"SYNTONIC_V13|p={gate_prime}|slot={slot}|nonce={nonce_hex}|root={spcs_root}".encode("utf-8")
+    plaintext = json.dumps({"notes": clean_notes}, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    # RFC 8439 ARX-20 + Encrypt-then-MAC HMAC-SHA256 (bit-for-bit compatible with PC ChaCha20ARXChannel.open)
+    nonce12 = secrets.token_bytes(12)
+    ks = bytearray()
+    ctr = 1
+    while len(ks) < len(plaintext):
+        ks.extend(chacha20_block_arx(key32, ctr, nonce12))
+        ctr += 1
+    body = bytes(a ^ b for a, b in zip(plaintext, ks[: len(plaintext)]))
+    tag = hmac.new(key32, nonce12 + aad + body, hashlib.sha256).digest()
+    aead_env = {
+        "cipher": "rfc8439_arx20_etm_sha256",
+        "key_bits": 256,
+        "arx_rounds": 20,
+        "nonce_b64": base64.b64encode(nonce12).decode("ascii"),
+        "aad_b64": base64.b64encode(aad).decode("ascii"),
+        "ciphertext_b64": base64.b64encode(body + tag).decode("ascii"),
+    }
+    frame = {
+        "protocol": "syntonic_4circuit_v1.3",
+        "circuit1_pendinium_prime": int(gate_prime),
+        "circuit1_nonce": nonce_hex,
+        "circuit2_utc_slot": slot,
+        "circuit2_base15_slot": slot_b15,
+        "circuit3_spcs_root": spcs_root,
+        "circuit3_golay_g24_b64": golay_b64,
+        "circuit4_aead": aead_env,
+    }
+    return (frame, spcs_root)
+
+
+def push_syntonic_notes_to_pc_sync(sync_url: str, psk_token: str, notes: List[Dict[str, str]], gate_prime: int = 73) -> Tuple[bool, str]:
+    """Pushes a 4-Circuit Syntonic Combination Lock frame to PC Harness `/uplink/syntonic` (RFC 1918 locked)."""
+    ok_url, reason = validate_endpoint_url(sync_url, allow_lan=True)
+    if not ok_url:
+        return (False, f"AIR-GAP SSRF BLOCK: {reason}")
+    if not notes:
+        return (False, "No notes to push.")
+    frame, root = build_syntonic_uplink_frame_pocket(notes, psk_token, gate_prime=gate_prime)
+    body = json.dumps(frame, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    url = sync_url.rstrip("/") + "/uplink/syntonic"
+    req = urllib.request.Request(
+        url, data=body, headers={"Content-Type": "application/json", "X-Lumos-Sync-Token": psk_token.strip()}, method="POST"
+    )
+    try:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        return (bool(data.get("ok")), f"4-Circuit Syntonic pushed {data.get('ingested', 0)} note(s) | SPCS={root[:14]}...")
+    except urllib.error.HTTPError as he:
+        err_txt = he.read().decode("utf-8", errors="replace")[:180]
+        return (False, f"Syntonic Sync HTTP {he.code}: {err_txt}")
+    except Exception as e:
+        return (False, f"Syntonic Sync error: {e}")
+
+
+def validate_bench_telemetry_pocket(data: Dict[str, Any]) -> Dict[str, Any]:
+    required = ("lambda_nm", "slm_angle_deg", "c3_contrast", "phi3_deg", "dop_tot", "delta_phi_rad", "pressure_torr", "coupler_swapped", "temp_c")
+    missing = [k for k in required if k not in data]
+    if missing:
+        return {"ok": False, "verdict": "INVALID_SCHEMA", "missing_fields": missing}
+    tier = int(data.get("tier", 1))
+    b1 = float(data["c3_contrast"]) > 0.00027 and abs(float(data["phi3_deg"])) < 15.0
+    b2 = (1.0 - float(data["dop_tot"])) > (1.01e-4 if tier >= 3 else 5.05e-3)
+    b3 = abs(float(data["delta_phi_rad"])) > (1.58e-7 if tier >= 3 else 1.47e-4) and bool(data["coupler_swapped"]) and float(data["pressure_torr"]) < 1e-5
+    return {"ok": True, "tier": tier, "b1": b1, "b2": b2, "b3": b3, "verdict": "PASS" if (b1 and b2 and b3) else "NULL_HELD"}
+
+
 # ============================================================================
 # 5. NODE LENS REGISTRY & ON-DEMAND DREAM HOP SCORER
 # ============================================================================
@@ -771,11 +1038,11 @@ def run_repl(args: argparse.Namespace) -> int:
 
     st = store.stats()
     mode_label = "SOVEREIGN-LAN" if allow_lan else "OFFLINE-POCKET"
-    print("┌──(Lumos Pocket — Termux Zero-Torch Edition v1.2)")
+    print("┌──(Lumos Pocket — Termux Zero-Torch Edition v1.3)")
     print(f"├─[FTS5] {st['db_path']} ({st['size_mb']} MB) | Counts: {st['counts']}")
     print(f"├─[LLM ] {mode_label} | {endpoint} | Model: {model}")
     print(f"└─[CORE] Lens: {active_lens} | URE-VM Tick: {vm.tick:03d}/370 | L={LION_CONSTANT}")
-    print("Commands: /lens <name>, /council [--nodes a,b,c] <q>, /cite [n], /dream, /witness, /note <text>, /sync-push <url> <tok>, /compact, /verify, /status, /quit\n")
+    print("Commands: /lens <name>, /council [--nodes a,b,c] <q>, /cite [n], /dream, /alias <op>, /witness, /note <text>, /sync-push <url> <tok>, /compact, /verify, /status, /quit\n")
 
     try:
         while True:
@@ -819,13 +1086,23 @@ def run_repl(args: argparse.Namespace) -> int:
                     continue
                 joined = " ".join(f["text"][:220] for f in frags)
                 urg, matched = nodes.score_urgency(joined, active_lens)
+                distinct_src = len({(f.get("sector", ""), json.dumps(f.get("metadata", {}), sort_keys=True)[:48]) for f in frags})
+                sensor_a = distinct_src >= 2 or len(frags) <= 1
+                sensor_a1 = all(not detect_legacy_hits_pocket(f.get("text", "")) for f in frags)
+                cohered = sensor_a and sensor_a1
                 sigil = hashlib.sha256(f"{time.time()}_{active_lens}_{joined[:80]}".encode()).hexdigest()[:10]
                 step = vm.step("DREAM_HOP", sigil)
-                print(f"[Dream Hop | Lens: {active_lens} | Sigil: {sigil} | Urgency: {urg}/{nodes.urgency_threshold}]")
+                tag = "COHERED" if cohered else f"DECOHERED_PING (a={sensor_a}, a1={sensor_a1})"
+                print(f"[Dream Hop | {tag} | Lens: {active_lens} | Sigil: {sigil} | Urgency: {urg}/{nodes.urgency_threshold}]")
                 print(f"Matched: {', '.join(matched) if matched else 'none'} | URE-VM: {step['provenance_hash']}")
-                if urg >= nodes.urgency_threshold:
+                if urg >= nodes.urgency_threshold and cohered:
                     nid = store.add_private_note(f"DREAM [{sigil} | urg={urg}]: {joined[:400]}", lens=active_lens, metadata={"sigil": sigil, "urgency": urg})
                     print(f"Saved high-resonance dream to private_mobile ({nid}).")
+                continue
+            if line.startswith("/alias"):
+                op = line[6:].strip()
+                res = resolve_legacy_opcode(op) if op else {"aliases_count": len(LEGACY_OPCODE_ALIASES), "sample": list(LEGACY_OPCODE_ALIASES.keys())[:10]}
+                print(json.dumps(res or {"error": f"Unknown opcode alias: {op}"}, indent=2))
                 continue
             if line.startswith("/note "):
                 txt = line[6:].strip()
@@ -850,8 +1127,8 @@ def run_repl(args: argparse.Namespace) -> int:
                     continue
                 rows = store._conn.execute("SELECT note_id, lens, text FROM private_mobile_fts ORDER BY CAST(created_ts AS REAL) DESC LIMIT 50").fetchall()
                 notes_list = [{"note_id": r[0], "lens": r[1], "text": r[2]} for r in rows]
-                ok_s, msg_s = push_notes_to_pc_sync(parts[1], parts[2], notes_list)
-                print(f"[PC Sync Uplink] {'OK' if ok_s else 'BLOCKED'}: {msg_s}")
+                ok_s, msg_s = push_syntonic_notes_to_pc_sync(parts[1], parts[2], notes_list)
+                print(f"[4-Circuit Syntonic Uplink] {'OK' if ok_s else 'BLOCKED'}: {msg_s}")
                 continue
 
             council_mode = line.startswith("/council ")
@@ -875,13 +1152,15 @@ def run_repl(args: argparse.Namespace) -> int:
             bias_terms = nodes.rhf_nodes.get(active_lens, {}).get("symbolic_bias", [])
             know_terms = [w for h in raw_know[:3] for w in h["text"].split()[:16]]
             shared_terms = [w for h in raw_shared[:3] for w in h["text"].split()[:16]]
-            hits = (
+            hits = apply_legacy_quarantine_pocket(
                 rerank_associator_pocket(raw_know, query, bias_terms, shared_terms, top_k=6)
                 + rerank_associator_pocket(raw_shared, query, bias_terms, know_terms, top_k=4)
-                + store.search_private(query, top_k=2)
+                + store.search_private(query, top_k=2),
+                query=query,
             )
             last_citations = hits
-            rag_block = "\n".join(f"[S{i}] ({h['sector']}): {h['text'][:420]}" for i, h in enumerate(hits, 1))
+            probe = build_c1_probe_manifest_pocket(hits)
+            rag_block = probe["manifest_text"]
             step = vm.step("FOLD", query[:64])
 
             sys_prompt = (

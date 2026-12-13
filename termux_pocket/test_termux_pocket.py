@@ -117,6 +117,54 @@ class TestTermuxPocket(unittest.TestCase):
         self.assertFalse(ok_blk)
         self.assertIn("SSRF BLOCK", msg_blk)
 
+    def test_v13_opcode_aliases_legacy_quarantine_and_c1_probe(self):
+        a1 = lp.resolve_legacy_opcode("QCONJ")
+        self.assertEqual((a1["canonical"], a1["klein4_plane"], a1["inverse"]), ("FOLD", "RI", True))
+        self.assertGreaterEqual(len(lp.LEGACY_OPCODE_ALIASES), 40)
+
+        raw = [
+            {"sector": "knowledge", "index": 0, "text": "Exploratory L=0.535233 and K_ELG 9.880e-22"},
+            {"sector": "knowledge", "index": 1, "text": "Verified L=0.99627 doi:10.5281/zenodo.25074357"},
+        ]
+        q = lp.apply_legacy_quarantine_pocket(raw, "What is the Lion Constant?")
+        self.assertEqual(q[0]["index"], 1)
+        self.assertTrue(q[1]["legacy_quarantined"])
+        self.assertIn("[LEGACY-RETIRED:", q[1]["text"])
+        self.assertFalse(raw[0]["text"].startswith("[LEGACY-RETIRED:"))
+
+        twelve = [{"sector": "knowledge", "index": i, "text": f"Chunk {i} doi:10.5281/zenodo.25074357 " + ("signal " * 35)} for i in range(12)]
+        probe = lp.build_c1_probe_manifest_pocket(twelve)
+        self.assertEqual(probe["probe_count"], 12)
+        self.assertLess(probe["estimated_tokens"], 700)
+        exp = lp.expand_cited_probe_pocket("Verified via [S3] and [S10].", twelve)
+        self.assertEqual([e["citation_id"] for e in exp], ["S3", "S10"])
+
+    def test_v13_golay_bytes_syntonic_frame_and_bench_telemetry(self):
+        root_b = bytes.fromhex(lp.spcs_merkle_root([b"a", b"b"]))
+        enc = bytearray(lp.golay24_encode_bytes_pocket(root_b))
+        enc[0] ^= 0b00000101
+        enc[1] ^= 0b00000010
+        dec, fixed, ok = lp.golay24_decode_bytes_pocket(bytes(enc))
+        self.assertTrue(ok)
+        self.assertEqual(fixed, 3)
+        self.assertEqual(dec, root_b)
+
+        notes = [{"note_id": "t1", "lens": "lumos", "text": "Termux 4-circuit note"}]
+        frame, root = lp.build_syntonic_uplink_frame_pocket(notes, "test_psk_secret")
+        self.assertEqual(frame["protocol"], "syntonic_4circuit_v1.3")
+        self.assertEqual(frame["circuit3_spcs_root"], root)
+        ok_blk, msg_blk = lp.push_syntonic_notes_to_pc_sync("http://8.8.8.8:8765", "tok", notes)
+        self.assertFalse(ok_blk)
+        self.assertIn("SSRF BLOCK", msg_blk)
+
+        bt = lp.validate_bench_telemetry_pocket({
+            "tier": 1, "lambda_nm": 1550.0, "slm_angle_deg": 60.0, "c3_contrast": 0.0011,
+            "phi3_deg": 4.2, "dop_tot": 0.99, "delta_phi_rad": 0.0004,
+            "pressure_torr": 1e-6, "coupler_swapped": True, "temp_c": 21.5,
+        })
+        self.assertTrue(bt["ok"])
+        self.assertEqual(bt["verdict"], "PASS")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

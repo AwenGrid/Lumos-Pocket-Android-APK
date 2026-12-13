@@ -224,6 +224,81 @@ object PocketCrypto {
         return GolayDecodeResult((fixed ushr 12) and 0xFFF, Integer.bitCount(err), true)
     }
 
+    /**
+     * Byte-level Extended Binary Golay G_24 FEC framing (bit-for-bit identical to PC `phase5_crypto.golay24_encode_bytes`).
+     * Prepends 4-byte big-endian length header, pads to multiple of 3 bytes, encodes each 24-bit triple into two 24-bit codewords (6 bytes).
+     */
+    fun golay24EncodeBytes(payload: ByteArray): ByteArray {
+        val len = payload.size
+        val rawLen = 4 + len
+        val pad = (3 - (rawLen % 3)) % 3
+        val padded = ByteArray(rawLen + pad)
+        padded[0] = ((len ushr 24) and 0xFF).toByte()
+        padded[1] = ((len ushr 16) and 0xFF).toByte()
+        padded[2] = ((len ushr 8) and 0xFF).toByte()
+        padded[3] = (len and 0xFF).toByte()
+        System.arraycopy(payload, 0, padded, 4, len)
+
+        val out = ByteArray((padded.size / 3) * 6)
+        var oi = 0
+        var i = 0
+        while (i < padded.size) {
+            val chunk24 = ((padded[i].toInt() and 0xFF) shl 16) or
+                ((padded[i + 1].toInt() and 0xFF) shl 8) or
+                (padded[i + 2].toInt() and 0xFF)
+            val c1 = golay24Encode12((chunk24 ushr 12) and 0xFFF)
+            val c2 = golay24Encode12(chunk24 and 0xFFF)
+            out[oi++] = ((c1 ushr 16) and 0xFF).toByte()
+            out[oi++] = ((c1 ushr 8) and 0xFF).toByte()
+            out[oi++] = (c1 and 0xFF).toByte()
+            out[oi++] = ((c2 ushr 16) and 0xFF).toByte()
+            out[oi++] = ((c2 ushr 8) and 0xFF).toByte()
+            out[oi++] = (c2 and 0xFF).toByte()
+            i += 3
+        }
+        return out
+    }
+
+    data class GolayBytesResult(val payload: ByteArray, val correctedBits: Int, val ok: Boolean)
+
+    fun golay24DecodeBytes(encoded: ByteArray): GolayBytesResult {
+        if (encoded.size < 6 || encoded.size % 6 != 0) return GolayBytesResult(ByteArray(0), -1, false)
+        val raw = ByteArray((encoded.size / 6) * 3)
+        var ri = 0
+        var totalFixed = 0
+        var i = 0
+        while (i < encoded.size) {
+            val w1 = ((encoded[i].toInt() and 0xFF) shl 16) or
+                ((encoded[i + 1].toInt() and 0xFF) shl 8) or
+                (encoded[i + 2].toInt() and 0xFF)
+            val w2 = ((encoded[i + 3].toInt() and 0xFF) shl 16) or
+                ((encoded[i + 4].toInt() and 0xFF) shl 8) or
+                (encoded[i + 5].toInt() and 0xFF)
+            val r1 = golay24Decode24(w1)
+            val r2 = golay24Decode24(w2)
+            if (!r1.ok || !r2.ok) return GolayBytesResult(ByteArray(0), -1, false)
+            totalFixed += r1.correctedBits + r2.correctedBits
+            val pair = (r1.data12 shl 12) or r2.data12
+            raw[ri++] = ((pair ushr 16) and 0xFF).toByte()
+            raw[ri++] = ((pair ushr 8) and 0xFF).toByte()
+            raw[ri++] = (pair and 0xFF).toByte()
+            i += 6
+        }
+        if (raw.size < 4) return GolayBytesResult(ByteArray(0), -1, false)
+        val origLen = ((raw[0].toInt() and 0xFF) shl 24) or
+            ((raw[1].toInt() and 0xFF) shl 16) or
+            ((raw[2].toInt() and 0xFF) shl 8) or
+            (raw[3].toInt() and 0xFF)
+        if (origLen < 0 || origLen > raw.size - 4) return GolayBytesResult(ByteArray(0), -1, false)
+        return GolayBytesResult(raw.copyOfRange(4, 4 + origLen), totalFixed, true)
+    }
+
+    /** v1.3 Syntonic 256-bit AEAD key derivation matching PC `pocket_sync._derive_syntonic_key()`. */
+    fun deriveSyntonicKey(pskToken: String): ByteArray {
+        val md = MessageDigest.getInstance("SHA-256")
+        return md.digest("LUMOS_SYNTONIC_V13:${pskToken.trim()}".toByteArray(Charsets.UTF_8))
+    }
+
     // --- 3. SPCS SHA-256 Merkle Accumulator (exact match with PC Harness `phase5_proofs.py`) ---
 
     fun spcsMerkleRoot(leafPayloads: List<ByteArray>): String {

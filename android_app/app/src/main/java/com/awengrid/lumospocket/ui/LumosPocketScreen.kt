@@ -133,7 +133,7 @@ fun LumosPocketScreen(
                 ) {
                     Column {
                         Text(
-                            text = "LUMOS POCKET v1.2",
+                            text = "LUMOS POCKET v1.3",
                             color = GoldAccent,
                             fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace,

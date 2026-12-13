@@ -19,6 +19,11 @@ Companion mobile edition to the [Lumos Local Air-Gapped CLI ASI Super-Agent Harn
   - **Bundled SQLite 3.47.2 FTS5 + `-O3` NEON `llama.cpp`:** Guarantees full FTS5 BM25 on every Android 8+ device and fast `-O3` Release native inference with live prefill progress.
   - **Wireless Two-Way PC Pocket Sync (`VAULT → PC Pocket Sync`):** Connects over RFC 1918 Wi-Fi (PSK authenticated) to PC Harness v1.2's `--pocket-sync` to pull fresh Sentinel snapshots and push SPCS-Merkle-signed mobile field notes back to your PC.
   - **3-Way Associator Coherence Reranker, Pure-Kotlin WITNESS 6-Stage Gamma-Gate + 8D Cayley–Dickson `Octonion` Verifier, and Configurable 2–3 Pass Zero-VRAM Council.**
+- **v1.3 Parity Upgrades (`1.3.0-pocket`):**
+  - **URE-VM Opcode Factorization Map (`UreVm.kt` & Termux):** Read-only `LEGACY_OPCODE_ALIASES` dictionary mapping legacy 42/72-opcode mnemonics onto `(canonical_8, klein4_plane, inverse)` with zero inner-loop branching.
+  - **Non-Destructive Legacy-Deprecation Quarantine & Loose-Coupled $c_1$ Probe Mode (`Fts5KnowledgeStore.kt`, `MainActivity.kt`):** Automatically tags retired archival constants (`[LEGACY-RETIRED: ...]`) without mutating SQLite packs, packs up to 12 `[S1..S12]` hits into a `< 700`-token Probe Manifest for fast 1B–3B prefill, and expands only cited `[S_i]` chunks on Pass 2 Council audit.
+  - **2-Sensor Differential Coherer Dream Debounce:** Requires multi-source diversity + clean invariants before consolidating Dream Hops into `private_mobile_fts` (otherwise marked `DECOHERED_PING`).
+  - **Four-Tuned Syntonic Combination Lock (`/uplink/syntonic`, `PocketSyncClient.kt`, `PocketCrypto.kt`):** Simultaneous 4-circuit uplink handshake (Pendinium prime $p \equiv 1 \pmod{12}$ + nonce, UTC-derived Base-15 Time-Slot Window blocking Tick `361`, SPCS Merkle + Golay `G_24` byte FEC, and constant-time RFC 8439 ChaCha20-Poly1305 AEAD), plus offline Paper X `bench_telemetry.json` validation on Sentinel import.
 
 ## Repository Layout
 

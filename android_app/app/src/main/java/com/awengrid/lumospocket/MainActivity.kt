@@ -12,10 +12,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
+import com.awengrid.lumospocket.core.C1ProbeEngine
 import com.awengrid.lumospocket.core.DeviceGuard
 import com.awengrid.lumospocket.core.ExecutionMode
 import com.awengrid.lumospocket.core.Fts5KnowledgeStore
 import com.awengrid.lumospocket.core.InferenceRouter
+import com.awengrid.lumospocket.core.LegacyQuarantineFilter
 import com.awengrid.lumospocket.core.LlamaNativeBridge
 import com.awengrid.lumospocket.core.LlamaTokenCallback
 import com.awengrid.lumospocket.core.NodeRegistry
@@ -123,12 +125,12 @@ class MainActivity : ComponentActivity() {
                 ChatMessage(
                     id = UUID.randomUUID().toString(),
                     role = "system",
-                    header = "LUMOS POCKET v1.2 INITIALIZED",
-                    body = "Zero-Torch Sovereign Mobile Core online (v1.2 Parity).\n" +
-                        "• Embedded SQLite: ${stats.sqliteVersion} + 3-Way Associator Reranker\n" +
+                    header = "LUMOS POCKET v1.3 INITIALIZED",
+                    body = "Zero-Torch Sovereign Mobile Core online (v1.3 Parity).\n" +
+                        "• Embedded SQLite: ${stats.sqliteVersion} + Legacy Quarantine + c1 Probe Mode\n" +
                         "• Lenses loaded: ${nodes.listNodes().joinToString(", ")}\n" +
                         "• RAM Envelope: ${health.availRamMb}/${health.totalRamMb} MB (Rec ctx: ${health.recommendedMaxContext})\n" +
-                        "• Crypto & WITNESS: RFC 8439=${if (cryptoOk) "PASS" else "ERR"} | ${bootWitness.summary}\n" +
+                        "• Crypto & WITNESS: RFC 8439=${if (cryptoOk) "PASS" else "ERR"} | 4-Circuit Syntonic Sync | ${bootWitness.summary}\n" +
                         (if (bootNotes.isNotEmpty()) "• Notes: $bootNotes" else "") +
                         "• Tap VAULT to import .sqlite pack, .gguf model, custom .md/.txt prompts, or sync with PC `--pocket-sync`."
                 )
@@ -332,17 +334,17 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun pushNotesToPcSync() {
-        uiState = uiState.copy(statusBanner = "Pushing SPCS-signed notes to PC...")
+        uiState = uiState.copy(statusBanner = "Pushing 4-Circuit Syntonic notes to PC...")
         lifecycleScope.launch(Dispatchers.IO) {
             val notes = store.listPrivateNotes(limit = 50)
-            val res = PocketSyncClient.pushNotesToPc(uiState.pocketSyncUrl, uiState.pocketSyncToken, notes)
+            val res = PocketSyncClient.pushSyntonicNotesToPc(uiState.pocketSyncUrl, uiState.pocketSyncToken, notes)
             withContext(Dispatchers.Main) {
                 uiState = uiState.copy(
                     statusBanner = res.message,
                     messages = uiState.messages + ChatMessage(
                         id = UUID.randomUUID().toString(),
                         role = "system",
-                        header = "PC POCKET SYNC UPLINK | ${if (res.ok) "OK" else "BLOCKED"}",
+                        header = "4-CIRCUIT SYNTONIC UPLINK | ${if (res.ok) "OK" else "BLOCKED"}",
                         body = res.message
                     )
                 )
@@ -371,10 +373,13 @@ class MainActivity : ComponentActivity() {
             try {
                 val text = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
                 sentinelContext = text.take(2000)
+                val benchCheck = if (text.contains("\"c3_contrast\"") && text.contains("\"dop_tot\"")) {
+                    PocketSyncClient.validateBenchTelemetryJson(text)
+                } else null
                 withContext(Dispatchers.Main) {
                     uiState = uiState.copy(
                         sentinelLoaded = sentinelContext.isNotEmpty(),
-                        statusBanner = "Loaded air-gapped Sentinel snapshot (${sentinelContext.length} chars)."
+                        statusBanner = benchCheck?.message ?: "Loaded air-gapped Sentinel snapshot (${sentinelContext.length} chars)."
                     )
                 }
             } catch (e: Exception) {
@@ -407,11 +412,19 @@ class MainActivity : ComponentActivity() {
             val frags = store.sampleRandomForDream(limit = 5)
             val combined = if (frags.isEmpty()) "No SQLite pack imported yet." else frags.joinToString(" | ") { it.text.take(200) }
             val urg = nodes.scoreUrgency(combined, uiState.activeLens)
+            // v1.3 2-Sensor Differential Coherer Debounce:
+            //   Sensor a: >= 2 distinct source sectors/indexes | Sensor a1: zero untagged retired legacy constants
+            val distinctSources = frags.map { "${it.sector}:${it.metaJson.take(48)}" }.toSet().size
+            val sensorA = distinctSources >= 2 || frags.size <= 1
+            val legacyHits = frags.flatMap { LegacyQuarantineFilter.detectHits(it.text) }
+            val sensorA1 = legacyHits.isEmpty()
+            val cohererPassed = sensorA && sensorA1
             val receipt = ureVm.step(UreOpcode.REC_CYC, "dream:${urg.score}")
             val sigil = PocketCrypto.sha256Hex("${System.currentTimeMillis()}_${uiState.activeLens}_$combined".toByteArray()).take(10)
-            if (urg.triggered && frags.isNotEmpty()) {
+            if (urg.triggered && frags.isNotEmpty() && cohererPassed) {
                 store.addPrivateNote("DREAM [$sigil | urg=${urg.score}]: ${combined.take(400)}", uiState.activeLens)
             }
+            val cohererLabel = if (cohererPassed) "COHERED" else "DECOHERED_PING (a=$sensorA, a1=$sensorA1)"
             withContext(Dispatchers.Main) {
                 uiState = uiState.copy(
                     ureTick = receipt.tick,
@@ -419,7 +432,7 @@ class MainActivity : ComponentActivity() {
                     messages = uiState.messages + ChatMessage(
                         id = UUID.randomUUID().toString(),
                         role = "dream",
-                        header = "DREAM HOP | Lens: ${uiState.activeLens.uppercase()} | Sigil: $sigil | Urgency: ${urg.score}/${urg.threshold}",
+                        header = "DREAM HOP [$cohererLabel] | Lens: ${uiState.activeLens.uppercase()} | Sigil: $sigil | Urgency: ${urg.score}/${urg.threshold}",
                         body = "Matched: ${urg.matched.joinToString(", ").ifEmpty { "none" }}\n" +
                             "URE-VM Proof: ${receipt.provenanceHash} (Tick ${receipt.tick}/370)\n" +
                             "Excerpt: ${combined.take(360)}...",
@@ -442,11 +455,12 @@ class MainActivity : ComponentActivity() {
         activeGenJob = lifecycleScope.launch(Dispatchers.IO) {
             val isOffline = uiState.mode == ExecutionMode.OFFLINE_POCKET
             val hits = store.searchDualBank(query, nodeBiasTerms = nodes.getSymbolicBias(uiState.activeLens))
-            // Offline mobile CPU budget: compact prompt (~600-800 tokens -> 2-4s prefill on phone)
-            // Sovereign LAN desktop GPU budget: full <10k cheat sheet + all retrieved FTS5 chunks
-            val usedHits = if (isOffline) hits.take(3) else hits
-            val chunkChars = if (isOffline) 220 else 360
-            val ragBlock = usedHits.mapIndexed { i, h -> "[S${i + 1}] (${h.sector}): ${h.text.take(chunkChars)}" }.joinToString("\n")
+            // v1.3 Loose-Coupled c_1 Probe Mode on Offline Pocket:
+            //   Stage 1 packs up to 12 [S1..S12] leads + exact anchors into <= 1,600 chars (~400 tokens)
+            //   so 1B-3B phone models see full breadth with fast 2-4s prefill; Sovereign LAN gets full text.
+            val probe = C1ProbeEngine.buildProbeManifest(hits, maxTotalChars = if (isOffline) 1400 else 3600, leadChars = if (isOffline) 110 else 320)
+            val ragBlock = probe.manifestText
+            val usedHitsCount = probe.probeCount
             val receipt = ureVm.step(UreOpcode.FOLD, query.take(48))
 
             val rawLensPrompt = nodes.getPrompt(uiState.activeLens)
@@ -463,7 +477,7 @@ class MainActivity : ComponentActivity() {
                     append("SENTINEL:\n${sentinelContext.take(if (isOffline) 400 else 2000)}\n\n")
                 }
                 if (ragBlock.isNotEmpty()) {
-                    append("RECALLED FTS5 EVIDENCE ([S1..S${usedHits.size}]):\n$ragBlock\nCite inline as [S1], [S2], etc.\n")
+                    append("RECALLED FTS5 c1 PROBE MANIFEST ([S1..S$usedHitsCount]):\n$ragBlock\nCite inline as [S1], [S2], etc.\n")
                 }
                 if (isOffline) {
                     append("Respond clearly and concisely.\n/no_think\n")
@@ -583,7 +597,12 @@ class MainActivity : ComponentActivity() {
                             )
                         )
                     }
-                    val auditSys = "${nodes.buildVeritasAuditDirective()}\n\nEVIDENCE:\n$ragBlock"
+                    // v1.3 Stage 2 Deep Tap: expand only the 1-3 [S_i] chunks cited in the draft for Veritas audit
+                    val expandedCites = C1ProbeEngine.expandCitedChunks(councilContext, hits, maxExpand = 3, chunkChars = 700)
+                    val auditEvidence = if (expandedCites.isNotEmpty()) {
+                        expandedCites.joinToString("\n") { (cid, txt) -> "[$cid FULL]: $txt" }
+                    } else ragBlock
+                    val auditSys = "${nodes.buildVeritasAuditDirective()}\n\nEVIDENCE:\n$auditEvidence"
                     val auditUser = "USER QUERY: $query\n\nDRAFT RESPONSE:\n$councilContext"
                     if (uiState.mode == ExecutionMode.SOVEREIGN_LAN) {
                         InferenceRouter.callSovereignLan(

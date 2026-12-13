@@ -239,6 +239,82 @@ class UreVm {
             return sb.reverse().toString()
         }
 
+        /**
+         * v1.3 Shared UTC-derived Base-15 Time-Slot Window (0..359, never Forbidden State 361).
+         * Matches PC Harness `pocket_sync.current_base15_time_slot()` for zero-drift 4-circuit sync.
+         */
+        fun currentBase15TimeSlot(nowUtcSec: Long = System.currentTimeMillis() / 1000L, slotSeconds: Long = 30L): Pair<Int, String> {
+            val safeStep = if (slotSeconds < 1L) 1L else slotSeconds
+            val slot = ((nowUtcSec / safeStep) % 360L).toInt().let { if (it < 0) it + 360 else it }
+            return Pair(slot, toBase15(slot))
+        }
+
+        data class OpcodeFactorization(
+            val legacyName: String,
+            val canonical: UreOpcode,
+            val klein4Plane: String,
+            val inverse: Boolean
+        )
+
+        /**
+         * v1.3 Read-Only URE-VM Opcode Factorization Map (8 canonical x 2 inverse x 4 Klein-4 + 8 control = 72).
+         * Resolves legacy 42-opcode and 72-opcode (QIS-72) mnemonics without adding branches to the VM loop.
+         */
+        val LEGACY_OPCODE_ALIASES: Map<String, Triple<UreOpcode, String, Boolean>> = mapOf(
+            "0X01" to Triple(UreOpcode.FOLD, "RI", false),
+            "FOLD_OP" to Triple(UreOpcode.FOLD, "RI", false),
+            "22.5_FOLD" to Triple(UreOpcode.FOLD, "RI", false),
+            "45_MEASURE" to Triple(UreOpcode.FOLD, "RI", false),
+            "QMUL" to Triple(UreOpcode.FOLD, "RI", false),
+            "QCONJ" to Triple(UreOpcode.FOLD, "RI", true),
+            "SMQU_FOLD" to Triple(UreOpcode.FOLD, "RI", false),
+            "UNFOLD" to Triple(UreOpcode.FOLD, "RI", true),
+            "LOST2_BIND" to Triple(UreOpcode.MASS_IMP, "IR", false),
+            "PEA_FILTER" to Triple(UreOpcode.MASS_IMP, "IR", false),
+            "IMAG_MASS" to Triple(UreOpcode.MASS_IMP, "IR", false),
+            "BASE_SHIFT" to Triple(UreOpcode.MASS_IMP, "IR", false),
+            "YM_GAP" to Triple(UreOpcode.MASS_IMP, "IR", false),
+            "UNITARY_TRANSIT" to Triple(UreOpcode.MASS_IMP, "IR", true),
+            "GIMEL_TRIAD" to Triple(UreOpcode.MIN_CLOS, "RR", false),
+            "ISOPERIMETRIC_LOCK" to Triple(UreOpcode.MIN_CLOS, "RR", false),
+            "TRIAD_120" to Triple(UreOpcode.MIN_CLOS, "RR", false),
+            "LATTICE_72" to Triple(UreOpcode.MIN_CLOS, "RR", false),
+            "RADIX_10" to Triple(UreOpcode.MIN_CLOS, "RR", false),
+            "ID_OBSERVER" to Triple(UreOpcode.OBS_EVAL, "RR", false),
+            "OBS_7_5D" to Triple(UreOpcode.OBS_EVAL, "II", false),
+            "HALT_O" to Triple(UreOpcode.OBS_EVAL, "RR", false),
+            "Z_LIFT" to Triple(UreOpcode.OBS_EVAL, "II", false),
+            "WINDOW_WQ" to Triple(UreOpcode.OBS_EVAL, "RR", false),
+            "0X02" to Triple(UreOpcode.REC_CYC, "RI", false),
+            "PRIME_ANCHOR" to Triple(UreOpcode.REC_CYC, "RI", false),
+            "GCD_SUBSTRATE" to Triple(UreOpcode.REC_CYC, "IR", false),
+            "DIVISOR_BASE" to Triple(UreOpcode.REC_CYC, "RI", false),
+            "SQUAREFREE" to Triple(UreOpcode.REC_CYC, "IR", false),
+            "W3_OSC" to Triple(UreOpcode.W3_CURV, "II", false),
+            "HANKEL" to Triple(UreOpcode.W3_CURV, "II", false),
+            "HOLO_PMG" to Triple(UreOpcode.W3_CURV, "II", false),
+            "FOLD_1001" to Triple(UreOpcode.W3_CURV, "II", false),
+            "NORM_NT" to Triple(UreOpcode.W3_CURV, "II", false),
+            "0X00" to Triple(UreOpcode.NULL_LEDG, "RR+II", false),
+            "NULL_LEDGER" to Triple(UreOpcode.NULL_LEDG, "RR+II", false),
+            "VOID_STATE" to Triple(UreOpcode.NULL_LEDG, "RR+II", false),
+            "Q_PARITY_FLIP" to Triple(UreOpcode.NULL_LEDG, "RR+II", true),
+            "REPUNIT_LOCK" to Triple(UreOpcode.NULL_LEDG, "RR+II", false),
+            "TICK_370" to Triple(UreOpcode.TICK_SYNC, "ALL", false),
+            "POINT_361_GUARD" to Triple(UreOpcode.TICK_SYNC, "ALL", false),
+            "SAT_63" to Triple(UreOpcode.TICK_SYNC, "ALL", false),
+            "REWIND_B15" to Triple(UreOpcode.TICK_SYNC, "ALL", true)
+        )
+
+        fun resolveLegacyOpcode(mnemonic: String): OpcodeFactorization? {
+            val key = mnemonic.trim().uppercase()
+            UreOpcode.values().firstOrNull { it.name == key }?.let {
+                return OpcodeFactorization(key, it, "ALL", false)
+            }
+            val mapped = LEGACY_OPCODE_ALIASES[key] ?: return null
+            return OpcodeFactorization(key, mapped.first, mapped.second, mapped.third)
+        }
+
         private fun sha256Hex(input: String): String {
             val md = MessageDigest.getInstance("SHA-256")
             return md.digest(input.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }

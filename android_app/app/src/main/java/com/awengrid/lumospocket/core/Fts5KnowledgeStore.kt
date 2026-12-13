@@ -127,6 +127,88 @@ object AssociatorReranker {
     }
 }
 
+/**
+ * v1.3 Non-Destructive Legacy-Deprecation Quarantine Filter (Parity with PC hybrid_fts.py).
+ * Flags retrieved archival hits containing retired Digital Collider constants (0.535233,
+ * K_ELG=9.880e-22, 1147:1/Shannon-bypass UBBM, F=0.48 spontaneous peak) with a
+ * LEGACY-RETIRED prefix without altering stored SQLite rows.
+ */
+object LegacyQuarantineFilter {
+    private val patterns: List<Pair<Regex, String>> = listOf(
+        Regex("\\b0\\.5352\\d*\\b|\\bL\\s*[=≈]\\s*0\\.536\\b", RegexOption.IGNORE_CASE) to "L=0.535233 retired -> active L=0.99627",
+        Regex("\\bK_ELG\\b|9\\.880?\\s*[x×*]\\s*10\\^?-?22|9\\.88e-22", RegexOption.IGNORE_CASE) to "K_ELG falsified in Digital Collider",
+        Regex("\\b1147\\s*:\\s*1\\b|shannon[-\\s]?bypass", RegexOption.IGNORE_CASE) to "UBBM Shannon-bypass falsified -> Phase 5 Delta+G24",
+        Regex("\\bF\\s*=\\s*0\\.4800\\d*\\b|spontaneous\\s+resonance\\s+peak\\s+at\\s+F\\s*=\\s*0\\.48", RegexOption.IGNORE_CASE) to "F=0.48 peak unconfirmed -> unitary eta=1.00 vs damping 0.96"
+    )
+    private val historicalQueryRegex = Regex("\\b(legacy|retired|falsified|deprecated|0\\.5352|k_elg|ubbm|1147|digital\\s+collider)\\b", RegexOption.IGNORE_CASE)
+
+    fun detectHits(text: String): List<String> =
+        patterns.mapNotNull { (rx, reason) -> if (rx.containsMatchIn(text)) reason else null }
+
+    fun apply(hits: List<FtsHit>, query: String, downweight: Double = 0.15): List<FtsHit> {
+        if (hits.isEmpty()) return emptyList()
+        val explicitHistorical = historicalQueryRegex.containsMatchIn(query)
+        val scored = hits.mapIndexed { idx, hit ->
+            val reasons = detectHits(hit.text)
+            val baseRank = 1.0 / (60.0 + (idx + 1))
+            if (reasons.isNotEmpty()) {
+                val tag = "[LEGACY-RETIRED: ${reasons.take(2).joinToString("; ")}] "
+                val tagged = if (hit.text.startsWith("[LEGACY-RETIRED:")) hit else hit.copy(text = tag + hit.text)
+                val adj = if (explicitHistorical) baseRank else baseRank * (1.0 - downweight)
+                Pair(tagged, adj)
+            } else {
+                Pair(hit, baseRank)
+            }
+        }
+        return if (explicitHistorical) scored.map { it.first } else scored.sortedByDescending { it.second }.map { it.first }
+    }
+}
+
+/**
+ * v1.3 Loose-Coupled c_1 Two-Stage Probe Engine (Tesla Colorado Springs Notes, Dec 2, 1899).
+ * Stage 1 builds a compact < 700-token Probe Manifest over up to 12 S1..S12 hits
+ * preserving exact anchors (patents, DOIs, DreamIDs, 90.00); Stage 2 expands only cited S_i chunks.
+ */
+object C1ProbeEngine {
+    private val anchorRegex = Regex("\\b(?:US\\d{6,}[A-Z]\\d?|10\\.\\d{4,}/\\S+|[0-9a-f]{10,}|90\\.00\\d*)\\b", RegexOption.IGNORE_CASE)
+    private val citeRegex = Regex("\\[S(\\d{1,2})\\]")
+
+    data class ProbeManifest(
+        val probeCount: Int,
+        val chars: Int,
+        val estimatedTokens: Int,
+        val manifestText: String
+    )
+
+    fun buildProbeManifest(hits: List<FtsHit>, maxTotalChars: Int = 2700, leadChars: Int = 140): ProbeManifest {
+        val lines = ArrayList<String>(minOf(12, hits.size))
+        var total = 0
+        for ((idx, hit) in hits.take(12).withIndex()) {
+            val clean = hit.text.replace("\n", " ").trim()
+            val anchors = anchorRegex.findAll(clean).map { it.value }.distinct().take(3).toList()
+            val aStr = if (anchors.isNotEmpty()) " anchors=${anchors.joinToString(",")}" else ""
+            val line = "[S${idx + 1}] (${hit.sector}$aStr): ${clean.take(leadChars)}"
+            if (total + line.length > maxTotalChars && lines.isNotEmpty()) break
+            lines.add(line)
+            total += line.length + 1
+        }
+        val text = lines.joinToString("\n")
+        return ProbeManifest(lines.size, text.length, maxOf(1, text.length / 4), text)
+    }
+
+    fun expandCitedChunks(replyText: String, hits: List<FtsHit>, maxExpand: Int = 3, chunkChars: Int = 700): List<Pair<String, String>> {
+        val nums = ArrayList<Int>(maxExpand)
+        for (m in citeRegex.findAll(replyText)) {
+            val n = m.groupValues[1].toIntOrNull() ?: continue
+            if (n in 1..hits.size && n !in nums) {
+                nums.add(n)
+                if (nums.size >= maxExpand) break
+            }
+        }
+        return nums.map { n -> "S$n" to hits[n - 1].text.take(chunkChars) }
+    }
+}
+
 data class MobilePrivateNote(
     val noteId: String,
     val createdTs: String,
@@ -278,7 +360,8 @@ class Fts5KnowledgeStore(private val context: Context) {
         combined.addAll(know)
         combined.addAll(shared)
         combined.addAll(priv)
-        return combined.ifEmpty { searchPack(query, sector = null, topK = 6) }
+        val rawOut = combined.ifEmpty { searchPack(query, sector = null, topK = 6) }
+        return LegacyQuarantineFilter.apply(rawOut, query)
     }
 
     fun listPrivateNotes(limit: Int = 50): List<MobilePrivateNote> {
