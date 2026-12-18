@@ -104,16 +104,16 @@ object WardenclyffePocketCouncil {
         var lastOutput = ""
 
         STAGES.forEachIndexed { idx, spec ->
-            val directive = "WARDENCLYFFE STAGE ${idx + 1}/4 (${spec.stageName} — ${spec.identities.joinToString(", ").uppercase()}). " +
+            val directive = "WARDENCLYFFE STAGE ${idx + 1}/4 (${spec.name} — ${spec.identities.joinToString(", ").uppercase()}). " +
                 "Role: ${spec.role}. Enforce L=${UreConstants.LION_CONSTANT}, F=i/2, Null Ledger R+I=0. Be concise."
-            val out = injectedOverrides[spec.stageName] ?: stageRunner(spec.stageName, directive, context)
+            val out = injectedOverrides[spec.name] ?: stageRunner(spec.name, directive, context)
             val flags = detectDissonance(out)
             allFlags.addAll(flags)
             val (q, drift) = stageQuaternion(idx, out, flags.size)
             val ok = flags.isEmpty() && drift <= spec.maxDrift
             results.add(
                 PocketWardenclyffeStage(
-                    stageName = spec.stageName,
+                    stageName = spec.name,
                     identities = spec.identities,
                     role = spec.role,
                     qState = q,
@@ -122,7 +122,7 @@ object WardenclyffePocketCouncil {
                     output = out
                 )
             )
-            context = "$context\n\n[${spec.stageName}]\n${out.take(900)}"
+            context = "$context\n\n[${spec.name}]\n${out.take(900)}"
             lastOutput = out
         }
 

@@ -15,6 +15,11 @@ set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
 set(GGML_LLAMAFILE OFF CACHE BOOL "" FORCE)
 set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
 
+# Unlock ARMv8.2-A hardware dotprod + FP16 NEON instructions on arm64-v8a mobile SoCs (1.8x-3x faster GEMV)
+if(ANDROID_ABI STREQUAL "arm64-v8a")
+    add_compile_options(-march=armv8.2-a+dotprod+fp16)
+endif()
+
 set(LLAMA_CPP_DIR "/opt/llama.cpp" CACHE PATH "Path to local llama.cpp checkout")
 set(SQLITE3_DIR "/opt/sqlite3" CACHE PATH "Path to local SQLite 3 amalgamation")
 

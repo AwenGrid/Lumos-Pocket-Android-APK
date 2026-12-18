@@ -11,8 +11,8 @@ android {
         applicationId = "com.awengrid.lumospocket"
         minSdk = 26
         targetSdk = 34
-        versionCode = 140
-        versionName = "1.4.0-pocket"
+        versionCode = 141
+        versionName = "1.4.1-pocket"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -45,8 +45,8 @@ android {
                     "-DLLAMA_BUILD_COMMON=OFF",
                     "-DBUILD_SHARED_LIBS=OFF"
                 )
-                cFlags += listOf("-O3", "-DNDEBUG")
-                cppFlags += listOf("-std=c++17", "-O3", "-DNDEBUG", "-fexceptions")
+                cFlags += listOf("-O3", "-DNDEBUG", "-march=armv8.2-a+dotprod+fp16")
+                cppFlags += listOf("-std=c++17", "-O3", "-DNDEBUG", "-fexceptions", "-march=armv8.2-a+dotprod+fp16")
             }
         }
     }

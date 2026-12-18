@@ -35,4 +35,6 @@ object LlamaNativeBridge {
     ): String
     external fun nativeStopGeneration()
     external fun nativeBackendInfo(): String
+    external fun nativeFormatChatPrompt(systemPrompt: String, userPrompt: String): String
+    external fun nativeLastTokPerSec(): Float
 }

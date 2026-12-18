@@ -116,6 +116,12 @@ class MainActivity : ComponentActivity() {
         }
         val bootWitness = WitnessMobileGate.verify(ureVm, 0, cryptoOk)
         val codexList = PocketScienceLab.loadCodexFromAssets(this)
+        val savedGgufFile = File(filesDir, "active_model.gguf")
+        val savedGgufNameFile = File(filesDir, "active_model_name.txt")
+        val savedGgufLabel = if (savedGgufFile.exists()) {
+            savedGgufNameFile.takeIf { it.exists() }?.readText()?.trim()?.ifEmpty { "active_model.gguf" } ?: "active_model.gguf"
+        } else "No GGUF loaded"
+        val alreadyLoaded = LlamaNativeBridge.isNativeAvailable && LlamaNativeBridge.nativeIsModelLoaded()
 
         uiState = uiState.copy(
             activeLens = nodes.defaultLens(),
@@ -123,6 +129,9 @@ class MainActivity : ComponentActivity() {
             packStats = stats,
             deviceHealth = health,
             codexTheorems = codexList,
+            hasSavedGguf = savedGgufFile.exists(),
+            loadedGgufName = if (alreadyLoaded) savedGgufLabel else if (savedGgufFile.exists()) "$savedGgufLabel (tap VAULT -> Reload)" else "No GGUF loaded",
+            isModelReady = alreadyLoaded,
             witnessSummary = bootWitness.summary,
             statusBanner = "v1.4 | SQLite ${stats.sqliteVersion} | ${bootWitness.stagesPassed}/6 WITNESS | $nativeLabel",
             messages = listOf(
@@ -196,6 +205,7 @@ class MainActivity : ComponentActivity() {
                     },
                     onPickSqlitePack = { pickSqliteLauncher.launch(arrayOf("*/*")) },
                     onPickGgufModel = { pickGgufLauncher.launch(arrayOf("*/*")) },
+                    onReloadSavedGguf = { reloadSavedGguf() },
                     onPickPromptFile = { pickPromptLauncher.launch(arrayOf("text/*", "*/*")) },
                     onPickSentinelJson = { pickSentinelLauncher.launch(arrayOf("application/json", "*/*")) },
                     onToggleCouncil = { enabled ->
@@ -216,7 +226,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        if (LlamaNativeBridge.isNativeAvailable) {
+        // Never unload GGUF on screen rotation / configuration change — only when actually exiting!
+        if (isFinishing && LlamaNativeBridge.isNativeAvailable) {
             LlamaNativeBridge.nativeUnloadModel()
         }
         store.closeAll()
@@ -280,17 +291,21 @@ class MainActivity : ComponentActivity() {
                     return@launch
                 }
                 val health = DeviceGuard.inspect(this@MainActivity)
-                val threads = maxOf(2, Runtime.getRuntime().availableProcessors() / 2)
+                val threads = maxOf(2, minOf(4, Runtime.getRuntime().availableProcessors() / 2))
                 val loaded = if (LlamaNativeBridge.isNativeAvailable) {
                     LlamaNativeBridge.nativeLoadModel(dst.absolutePath, health.recommendedMaxContext, threads)
                 } else false
+                if (loaded) {
+                    File(filesDir, "active_model_name.txt").writeText(name, Charsets.UTF_8)
+                }
 
                 withContext(Dispatchers.Main) {
                     uiState = uiState.copy(
                         loadedGgufName = if (loaded) name else "Load failed",
+                        hasSavedGguf = dst.exists(),
                         isModelReady = loaded,
                         deviceHealth = DeviceGuard.inspect(this@MainActivity),
-                        statusBanner = if (loaded) "Loaded $name (ctx=${health.recommendedMaxContext}, threads=$threads)" else "llama.cpp failed to load $name"
+                        statusBanner = if (loaded) "Loaded $name (ctx=${health.recommendedMaxContext}, FA+Q8 KV, dotprod)" else "llama.cpp failed to load $name"
                     )
                 }
             } catch (e: Exception) {
@@ -298,6 +313,52 @@ class MainActivity : ComponentActivity() {
                     uiState = uiState.copy(statusBanner = "GGUF load error: ${e.message}")
                 }
             }
+        }
+    }
+
+    private fun reloadSavedGguf() {
+        val dst = File(filesDir, "active_model.gguf")
+        if (!dst.exists()) {
+            uiState = uiState.copy(hasSavedGguf = false, statusBanner = "No saved GGUF found — tap Load .gguf.")
+            return
+        }
+        val name = File(filesDir, "active_model_name.txt").takeIf { it.exists() }?.readText()?.trim()?.ifEmpty { "active_model.gguf" } ?: "active_model.gguf"
+        uiState = uiState.copy(statusBanner = "Reloading saved $name (mmap zero-copy)...")
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val (allowed, guardMsg) = DeviceGuard.checkFile(this@MainActivity, dst)
+                if (!allowed) {
+                    withContext(Dispatchers.Main) { uiState = uiState.copy(statusBanner = "RAM GUARD BLOCKED: $guardMsg") }
+                    return@launch
+                }
+                val health = DeviceGuard.inspect(this@MainActivity)
+                val threads = maxOf(2, minOf(4, Runtime.getRuntime().availableProcessors() / 2))
+                val loaded = if (LlamaNativeBridge.isNativeAvailable) {
+                    LlamaNativeBridge.nativeLoadModel(dst.absolutePath, health.recommendedMaxContext, threads)
+                } else false
+                withContext(Dispatchers.Main) {
+                    uiState = uiState.copy(
+                        loadedGgufName = if (loaded) name else "Reload failed",
+                        isModelReady = loaded,
+                        deviceHealth = DeviceGuard.inspect(this@MainActivity),
+                        statusBanner = if (loaded) "Reloaded $name (FA + Q8_0 KV + dotprod ready)" else "Failed to reload $name"
+                    )
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) { uiState = uiState.copy(statusBanner = "Reload error: ${e.message}") }
+            }
+        }
+    }
+
+    private fun formatLocalPrompt(systemPrompt: String, userPrompt: String): String {
+        return try {
+            if (LlamaNativeBridge.isNativeAvailable) {
+                LlamaNativeBridge.nativeFormatChatPrompt(systemPrompt, userPrompt)
+            } else {
+                InferenceRouter.buildChatPrompt(systemPrompt, userPrompt)
+            }
+        } catch (_: Throwable) {
+            InferenceRouter.buildChatPrompt(systemPrompt, userPrompt)
         }
     }
 
@@ -584,7 +645,7 @@ class MainActivity : ComponentActivity() {
                         acc.append(offlineFallback)
                         updateMessageBody(assistantId, offlineFallback)
                     } else {
-                        val prompt = InferenceRouter.buildChatPrompt(sysPrompt, query)
+                        val prompt = formatLocalPrompt(sysPrompt, query)
                         val rawOut = java.io.ByteArrayOutputStream()
                         val ret = LlamaNativeBridge.nativeGenerate(
                             prompt = prompt,
@@ -606,6 +667,12 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         )
+                        val tps = try { LlamaNativeBridge.nativeLastTokPerSec() } catch (_: Throwable) { 0f }
+                        if (tps > 0f) {
+                            withContext(Dispatchers.Main) {
+                                uiState = uiState.copy(statusBanner = "${uiState.loadedGgufName} | ${"%.1f".format(tps)} tok/s (FA+Q8 KV)")
+                            }
+                        }
                         if (acc.isEmpty()) {
                             val finalMsg = ret.ifBlank { "[Model returned empty response — try another prompt or check model quantization.]" }
                             acc.append(finalMsg)
@@ -640,7 +707,7 @@ class MainActivity : ComponentActivity() {
                             })
                         } else {
                             val sRaw = java.io.ByteArrayOutputStream()
-                            LlamaNativeBridge.nativeGenerate(InferenceRouter.buildChatPrompt(specSys, specUser), 384, 0.3f, object : LlamaTokenCallback {
+                            LlamaNativeBridge.nativeGenerate(formatLocalPrompt(specSys, specUser), 384, 0.3f, object : LlamaTokenCallback {
                                 override fun onTokenBytes(utf8Bytes: ByteArray) {
                                     sRaw.write(utf8Bytes); val t = sRaw.toString(Charsets.UTF_8.name()); sAcc.setLength(0); sAcc.append(t); updateMessageBody(specId, t)
                                 }
@@ -684,7 +751,7 @@ class MainActivity : ComponentActivity() {
                     } else {
                         val vRaw = java.io.ByteArrayOutputStream()
                         val vRet = LlamaNativeBridge.nativeGenerate(
-                            prompt = InferenceRouter.buildChatPrompt(auditSys, auditUser),
+                            prompt = formatLocalPrompt(auditSys, auditUser),
                             maxTokens = 384,
                             temperature = 0.2f,
                             callback = object : LlamaTokenCallback {
@@ -735,7 +802,7 @@ class MainActivity : ComponentActivity() {
                             } else if (LlamaNativeBridge.isNativeAvailable && LlamaNativeBridge.nativeIsModelLoaded()) {
                                 val raw = java.io.ByteArrayOutputStream()
                                 val ret = LlamaNativeBridge.nativeGenerate(
-                                    InferenceRouter.buildChatPrompt("$directive\n\nEVIDENCE:\n$ragBlock", stageInput),
+                                    formatLocalPrompt("$directive\n\nEVIDENCE:\n$ragBlock", stageInput),
                                     256,
                                     0.25f,
                                     object : LlamaTokenCallback {

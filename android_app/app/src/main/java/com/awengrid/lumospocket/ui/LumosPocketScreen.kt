@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -77,6 +79,7 @@ data class PocketUiState(
     val availableLenses: List<String> = listOf("lumos", "veritas"),
     val ureTick: Int = 0,
     val loadedGgufName: String = "No GGUF loaded",
+    val hasSavedGguf: Boolean = false,
     val isModelReady: Boolean = false,
     val isGenerating: Boolean = false,
     val councilEnabled: Boolean = false,
@@ -115,6 +118,7 @@ fun LumosPocketScreen(
     onCompactPrivate: () -> Unit,
     onPickSqlitePack: () -> Unit,
     onPickGgufModel: () -> Unit,
+    onReloadSavedGguf: () -> Unit,
     onPickPromptFile: () -> Unit,
     onPickSentinelJson: () -> Unit,
     onToggleCouncil: (Boolean) -> Unit,
@@ -135,28 +139,23 @@ fun LumosPocketScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(CardDark)
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .statusBarsPadding()
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
-                        Text(
-                            text = "LUMOS POCKET v1.4",
-                            color = GoldAccent,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 15.sp
-                        )
-                        Text(
-                            text = "URE-VM ${"%03d".format(state.ureTick)}/370 | L=${UreConstants.LION_CONSTANT} | ${state.deviceHealth.availRamMb}/${state.deviceHealth.totalRamMb}MB | ${state.deviceHealth.thermalStatus}",
-                            color = if (state.deviceHealth.thermalThrottleWarning || state.deviceHealth.lowMemory) RedWarn else TextMuted,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 10.sp
-                        )
-                    }
+                    Text(
+                        text = "LUMOS POCKET v1.4",
+                        color = GoldAccent,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f)
+                    )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         val isLan = state.mode == ExecutionMode.SOVEREIGN_LAN
                         Box(
@@ -165,12 +164,12 @@ fun LumosPocketScreen(
                                 .clickable {
                                     onToggleMode(if (isLan) ExecutionMode.OFFLINE_POCKET else ExecutionMode.SOVEREIGN_LAN)
                                 }
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                .padding(horizontal = 7.dp, vertical = 4.dp)
                         ) {
                             Text(
                                 text = if (isLan) "LAN" else "OFFLINE",
                                 color = if (isLan) CyanAccent else GreenOk,
-                                fontSize = 11.sp,
+                                fontSize = 10.sp,
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold
                             )
@@ -179,12 +178,21 @@ fun LumosPocketScreen(
                         OutlinedButton(
                             onClick = { showSettings = true },
                             shape = RoundedCornerShape(8.dp),
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 2.dp)
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 9.dp, vertical = 2.dp)
                         ) {
-                            Text("VAULT", color = GoldAccent, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                            Text("VAULT", color = GoldAccent, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
                         }
                     }
                 }
+
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = "VM ${"%03d".format(state.ureTick)}/370 | L=${UreConstants.LION_CONSTANT} | ${state.deviceHealth.availRamMb}/${state.deviceHealth.totalRamMb}MB | ${state.deviceHealth.thermalStatus}",
+                    color = if (state.deviceHealth.thermalThrottleWarning || state.deviceHealth.lowMemory) RedWarn else TextMuted,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    maxLines = 1
+                )
 
                 Spacer(Modifier.height(6.dp))
 
@@ -229,6 +237,7 @@ fun LumosPocketScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(CardDark)
+                    .navigationBarsPadding()
                     .padding(10.dp)
             ) {
                 // Quick Action Pills: Council Audit, Dream Hop, Save Note
@@ -489,6 +498,11 @@ fun LumosPocketScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Button(onClick = { showSettings = false; onPickPromptFile() }) {
                             Text("Import Prompt (.md/.txt)", fontSize = 11.sp)
+                        }
+                        if (state.hasSavedGguf && !state.isModelReady) {
+                            OutlinedButton(onClick = { showSettings = false; onReloadSavedGguf() }) {
+                                Text("Reload GGUF", fontSize = 11.sp, color = GoldAccent)
+                            }
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
