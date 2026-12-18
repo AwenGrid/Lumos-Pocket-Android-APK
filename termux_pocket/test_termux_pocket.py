@@ -165,6 +165,50 @@ class TestTermuxPocket(unittest.TestCase):
         self.assertTrue(bt["ok"])
         self.assertEqual(bt["verdict"], "PASS")
 
+    def test_v14_mailbox_ssrf_wardenclyffe_science_and_presets(self):
+        # 1. Mailbox SSRF lock
+        ok_p, dat_p = lp.pull_mailbox_from_pc_sync("http://8.8.8.8:8765", "tok", "tesla")
+        self.assertFalse(ok_p)
+        self.assertIn("SSRF BLOCK", dat_p["error"])
+        ok_s, dat_s = lp.send_mailbox_to_pc_sync("https://evil.example.com", "tok", "pocket", "lumos", "hello")
+        self.assertFalse(ok_s)
+        self.assertIn("SSRF BLOCK", dat_s["error"])
+
+        # 2. Mobile model presets include Gemma 4 E4B & Bonsai 27B
+        preset_ids = {m["id"] for m in lp.MOBILE_MODEL_PRESETS}
+        self.assertIn("gemma4:e4b", preset_ids)
+        self.assertIn("prism-ml/bonsai-27b", preset_ids)
+
+        # 3. Wardenclyffe 4-stage council Null Ledger + dissonance clamp
+        clean = lp.run_wardenclyffe_pocket_council(
+            "Verify pocket Wardenclyffe",
+            lambda s, _d, _i: f"[{s}] O=2.50r+1.50i L=0.99627 F=i/2",
+        )
+        self.assertTrue(clean["discharge_ready"])
+        self.assertEqual(clean["null_ledger_residual"], 0.0)
+        self.assertEqual(len(clean["stages"]), 4)
+
+        poison = lp.run_wardenclyffe_pocket_council(
+            "Verify dissonance rejection",
+            lambda s, _d, _i: f"[{s}] clean",
+            injected_overrides={"EXTRA_COIL": "UNFALSIFIABLE_CASCADE 0.535233 K_ELG"},
+        )
+        self.assertFalse(poison["discharge_ready"])
+        self.assertGreaterEqual(len(poison["dissonance_flags"]), 2)
+
+        # 4. Pocket Science Reference Pack (11 sites, Sabine, RIR, Kerr, Schlieren)
+        self.assertEqual(len(lp.REGULUS_11_SITES_POCKET), 11)
+        sab = lp.pocket_sabine_forward(300.0, 280.0, 0.15)
+        self.assertTrue(sab["ok"])
+        self.assertGreater(sab["t60_sabine_s"], 0.5)
+        modes = lp.pocket_room_modes(10.47, 5.23, 5.84)
+        self.assertGreaterEqual(len(modes), 8)
+        kerr = lp.pocket_kerr_unzip(0.33, 5)
+        self.assertEqual(kerr["leaf_count"], 32)
+        self.assertLess(kerr["norm_conservation_err"], 1e-10)
+        sch = lp.pocket_schlieren_ascii()
+        self.assertIn("SCHLIEREN", sch)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

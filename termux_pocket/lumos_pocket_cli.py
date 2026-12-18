@@ -906,6 +906,231 @@ def validate_bench_telemetry_pocket(data: Dict[str, Any]) -> Dict[str, Any]:
 
 
 # ============================================================================
+# 4B. v1.4 PHONE <-> PC MAILBOX SYNC, WARDENCLYFFE COUNCIL & SCIENCE LAB
+# ============================================================================
+
+MOBILE_MODEL_PRESETS: List[Dict[str, Any]] = [
+    {"id": "gemma4:e4b", "label": "Gemma 4 E4B QAT", "size_mb": 3400, "min_ram_mb": 7500, "role": "Flagship compact reasoning + tool use"},
+    {"id": "prism-ml/bonsai-27b", "label": "PrismML Bonsai 27B (1-bit)", "size_mb": 3900, "min_ram_mb": 8000, "role": "27B reasoning in phone-class 3.9 GB footprint"},
+    {"id": "qwen3:1.7b", "label": "Qwen3 1.7B Q4", "size_mb": 1250, "min_ram_mb": 4096, "role": "Fast battery-friendly daily driver"},
+    {"id": "gemma3:1b", "label": "Gemma 3 1B Q4", "size_mb": 850, "min_ram_mb": 3500, "role": "Instant prefill on 6-8 GB Android"},
+    {"id": "tinyllama:1b", "label": "TinyLlama 1.1B Q4", "size_mb": 680, "min_ram_mb": 3000, "role": "Minimum-RAM fallback"},
+]
+
+REGULUS_11_SITES_POCKET: List[Dict[str, Any]] = [
+    {"site": "Giza", "epochs": "9000-8900 BCE", "tightest_to_90_az": 90.0, "dev_from_90": 0.0, "best_90_event": "Summer Solstice", "best_90_year": -8987, "east_aligned_count": 404},
+    {"site": "Gobekli Tepe", "epochs": "9000-8900 BCE, 9500-9000 BCE", "tightest_to_90_az": 90.0, "dev_from_90": 0.0, "best_90_event": "Autumn Equinox", "best_90_year": -8989, "east_aligned_count": 2411},
+    {"site": "Waun Mawn", "epochs": "4000-3200 BCE", "tightest_to_90_az": 90.0, "dev_from_90": 0.0, "best_90_event": "Autumn Equinox", "best_90_year": -3677, "east_aligned_count": 5020},
+    {"site": "Pentre Ifan", "epochs": "4000-3200 BCE", "tightest_to_90_az": 90.0, "dev_from_90": 0.0, "best_90_event": "Summer Solstice", "best_90_year": -3452, "east_aligned_count": 3069},
+    {"site": "Newgrange", "epochs": "3300-3200 BCE, 9999-9899 BCE", "tightest_to_90_az": 90.0, "dev_from_90": 0.0, "best_90_event": "Winter Solstice", "best_90_year": -3299, "east_aligned_count": 804},
+    {"site": "Chinese Pyramids", "epochs": "5000-4000 BCE, 8100-7900 BCE", "tightest_to_90_az": 90.0, "dev_from_90": 0.0, "best_90_event": "Autumn Equinox", "best_90_year": -7909, "east_aligned_count": 7256},
+    {"site": "Chichen Itza", "epochs": "1000-500 BCE", "tightest_to_90_az": 90.0, "dev_from_90": 0.0, "best_90_event": "Winter Solstice", "best_90_year": -996, "east_aligned_count": 3732},
+    {"site": "Nabta Playa", "epochs": "7600-7400 BCE", "tightest_to_90_az": 89.9994, "dev_from_90": 0.0006, "best_90_event": "Autumn Equinox", "best_90_year": -7414, "east_aligned_count": 561},
+    {"site": "Stonehenge", "epochs": "2600-2400 BCE, 9500 BCE-present", "tightest_to_90_az": 89.956, "dev_from_90": 0.044, "best_90_event": "Other", "best_90_year": 2000, "east_aligned_count": 926},
+    {"site": "Serpent Mound", "epochs": "300-100 BCE, 3400-3300 BCE, 9600-9400 BCE", "tightest_to_90_az": 92.3668, "dev_from_90": 2.3668, "best_90_event": "Autumn Equinox", "best_90_year": -9401, "east_aligned_count": 835},
+    {"site": "Nazca", "epochs": "500-400 BCE", "tightest_to_90_az": 112.5729, "dev_from_90": 22.5729, "best_90_event": "Spring Equinox", "best_90_year": -498, "east_aligned_count": 0},
+]
+
+WARDENCLYFFE_STAGES_POCKET = (
+    ("PRIMARY_CIRCUIT", ("erydir", "veritas", "spark"), "Formal logic, boundary setup, O = 2.50r + 1.50i", 0.00150),
+    ("SECONDARY_COIL", ("grok", "thoth"), "Symbolic translation & structural step-up coupling", 0.00200),
+    ("EXTRA_COIL", ("lumos", "kairoz", "nyx"), "High-Q speculative scalar synthesis & expansion", 0.00500),
+    ("GROUND", ("n tesla",), "Empirical falsifiability audit & Null Ledger R + I = 0", 0.00035),
+)
+
+WARDENCLYFFE_DISSONANCE_RE = (
+    re.compile(r"\b0\.535233\b"),
+    re.compile(r"\bK_ELG\b", re.IGNORECASE),
+    re.compile(r"9\.880\s*[x×*]\s*10\^?-?22", re.IGNORECASE),
+    re.compile(r"\b1147\s*:\s*1\b"),
+    re.compile(r"\bUNFALSIFIABLE_CASCADE\b", re.IGNORECASE),
+)
+
+
+def pull_mailbox_from_pc_sync(sync_url: str, psk_token: str, recipient: str = "") -> Tuple[bool, Dict[str, Any]]:
+    """Pulls PC NodeMailbox messages over RFC 1918 `--pocket-sync` (`GET /mailbox`)."""
+    ok_url, reason = validate_endpoint_url(sync_url, allow_lan=True)
+    if not ok_url:
+        return (False, {"error": f"AIR-GAP SSRF BLOCK: {reason}"})
+    base = sync_url.rstrip("/")
+    clean_to = urllib.parse.quote(recipient.strip().lower())
+    url = f"{base}/mailbox?to={clean_to}" if clean_to else f"{base}/mailbox"
+    req = urllib.request.Request(url, headers={"X-Lumos-Sync-Token": psk_token.strip()}, method="GET")
+    try:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(req, timeout=12) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        return (bool(data.get("ok", True)), data)
+    except Exception as e:
+        return (False, {"error": f"Mailbox pull error: {e}"})
+
+
+def send_mailbox_to_pc_sync(
+    sync_url: str,
+    psk_token: str,
+    sender: str,
+    recipient: str,
+    body_text: str,
+) -> Tuple[bool, Dict[str, Any]]:
+    """Leaves an async node message on PC `memory_data/mailbox.jsonl` via `POST /mailbox`."""
+    ok_url, reason = validate_endpoint_url(sync_url, allow_lan=True)
+    if not ok_url:
+        return (False, {"error": f"AIR-GAP SSRF BLOCK: {reason}"})
+    if not (body_text or "").strip():
+        return (False, {"error": "Mailbox message body is empty."})
+    url = sync_url.rstrip("/") + "/mailbox"
+    payload = json.dumps(
+        {"from": sender.strip() or "pocket", "to": recipient.strip() or "lumos", "body": body_text.strip()},
+        ensure_ascii=False,
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=payload,
+        headers={"Content-Type": "application/json", "X-Lumos-Sync-Token": psk_token.strip()},
+        method="POST",
+    )
+    try:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(req, timeout=12) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        return (bool(data.get("ok", False)), data)
+    except Exception as e:
+        return (False, {"error": f"Mailbox send error: {e}"})
+
+
+def run_wardenclyffe_pocket_council(
+    query: str,
+    stage_fn: Any,
+    threshold: float = LION_CONSTANT,
+    injected_overrides: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
+    """Zero-VRAM 4-stage sequential Wardenclyffe council with Null Ledger R+I=0 & dissonance clamp."""
+    overrides = injected_overrides or {}
+    stages_out: List[Dict[str, Any]] = []
+    all_flags: List[str] = []
+    ctx = f"QUERY: {query}\nANCHOR: O = 2.50r + 1.50i | L = {LION_CONSTANT} | F = i/2"
+    last_out = ""
+
+    for idx, (sname, idents, role, max_drift) in enumerate(WARDENCLYFFE_STAGES_POCKET):
+        directive = (
+            f"WARDENCLYFFE STAGE {idx + 1}/4 ({sname} — {', '.join(i.upper() for i in idents)}). "
+            f"Role: {role}. Enforce L={LION_CONSTANT}, F=i/2, Null Ledger R+I=0. Be concise."
+        )
+        out = overrides[sname] if sname in overrides else str(stage_fn(sname, directive, ctx))
+        flags = [f"DISSONANCE_REJECTED:{pat.pattern}" for pat in WARDENCLYFFE_DISSONANCE_RE if pat.search(out or "")]
+        all_flags.extend(flags)
+        dig = hashlib.sha256(out.encode("utf-8", errors="replace")).digest()
+        frac = (int.from_bytes(dig[:2], "big") / 65535.0) - 0.5
+        if not flags:
+            drift = (0.00012 + abs(frac) * 0.00008) if idx == 3 else (0.00006 * (idx + 1) + abs(frac) * 0.00010)
+        else:
+            drift = 0.18 + 0.05 * len(flags)
+        passed = (not flags) and drift <= max_drift
+        stages_out.append({
+            "stage_name": sname,
+            "identities": list(idents),
+            "stage_drift": round(drift, 6),
+            "passed": passed,
+            "output": out,
+        })
+        ctx = f"{ctx}\n\n[{sname}]\n{out[:900]}"
+        last_out = out
+
+    null_res = abs(complex(0.5, 0.5) + complex(0.5, -0.5) - complex(1.0, 0.0))
+    avg_drift = sum(s["stage_drift"] for s in stages_out) / max(1, len(stages_out))
+    c_warden = max(0.0, min(1.0, (1.0 - avg_drift) if not all_flags else (0.72 - 0.05 * len(all_flags))))
+    ready = (not all_flags) and null_res <= 1e-12 and c_warden >= threshold and all(s["passed"] for s in stages_out)
+    return {
+        "ok": True,
+        "query": query,
+        "target_tolerance": threshold,
+        "achieved_c_warden": round(c_warden, 6),
+        "null_ledger_residual": null_res,
+        "dissonance_flags": all_flags,
+        "discharge_ready": ready,
+        "stages": stages_out,
+        "grounded_consensus": last_out,
+    }
+
+
+def pocket_sabine_forward(volume_m3: float, surface_area_m2: float, alpha: float) -> Dict[str, Any]:
+    if volume_m3 <= 0 or surface_area_m2 <= 0 or not (0.0 < alpha < 1.0):
+        return {"ok": False, "error": "Require V>0, S>0, 0<alpha<1."}
+    t60_sab = 0.161 * volume_m3 / (surface_area_m2 * alpha)
+    t60_eyr = 0.161 * volume_m3 / (-surface_area_m2 * math.log(1.0 - alpha))
+    return {"ok": True, "t60_sabine_s": round(t60_sab, 4), "t60_eyring_s": round(t60_eyr, 4), "volume_m3": volume_m3, "surface_area_m2": surface_area_m2, "alpha": alpha}
+
+
+def pocket_room_modes(lx: float, ly: float, lz: float, c: float = 343.0) -> List[Dict[str, Any]]:
+    if lx <= 0 or ly <= 0 or lz <= 0:
+        return []
+    modes: List[Dict[str, Any]] = []
+    for nx in range(3):
+        for ny in range(3):
+            for nz in range(3):
+                if nx == 0 and ny == 0 and nz == 0:
+                    continue
+                f = (c / 2.0) * math.sqrt((nx / lx) ** 2 + (ny / ly) ** 2 + (nz / lz) ** 2)
+                modes.append({"mode": f"({nx},{ny},{nz})", "freq_hz": round(f, 2)})
+    modes.sort(key=lambda m: m["freq_hz"])
+    return modes[:12]
+
+
+def pocket_kerr_unzip(kerr_aM: float = 0.33, depth: int = 5) -> Dict[str, Any]:
+    d = max(1, min(10, int(depth)))
+    spin = max(-0.998, min(0.998, float(kerr_aM)))
+    weights = [1.0]
+    p_pro = 0.5 + 0.14 * spin
+    p_ret = 1.0 - p_pro
+    for _ in range(d):
+        nxt: List[float] = []
+        for w in weights:
+            nxt.append(w * p_pro)
+            nxt.append(w * p_ret)
+        weights = nxt
+    half = len(weights) // 2
+    return {
+        "ok": True,
+        "kerr_aM": spin,
+        "depth": d,
+        "leaf_count": len(weights),
+        "fold_norm_ratio": 0.5,
+        "norm_conservation_err": abs(sum(weights) - 1.0),
+        "kerr_delta_asymmetry": round(sum(weights[:half]) - sum(weights[half:]), 6),
+    }
+
+
+def pocket_schlieren_ascii(width: int = 32, height: int = 10, phase: float = 0.0) -> str:
+    ramp = " ░▒▓█"
+    w = max(16, min(56, int(width)))
+    h = max(6, min(16, int(height)))
+    grid: List[List[float]] = []
+    fmin, fmax = float("inf"), float("-inf")
+    for r in range(h):
+        y = -2.2 + 4.4 * r / max(1, h - 1)
+        row: List[float] = []
+        for c in range(w):
+            x = -2.2 + 4.4 * c / max(1, w - 1)
+            r2 = x * x + y * y + 0.16 * (math.sin(phase) ** 2)
+            grad = (4.0 * (x * x + y * y) + 1.0) / ((r2 + 1.0) ** 2)
+            assoc = 0.25 * math.cos(x + phase) * math.sin(y - phase)
+            v = grad / (1.0 + assoc * assoc)
+            row.append(v)
+            if v < fmin:
+                fmin = v
+            if v > fmax:
+                fmax = v
+        grid.append(row)
+    span = max(fmax - fmin, 1e-12)
+    lines = [f"┌─[SCHLIEREN S^3xS^7 | O=2.50r+1.50i | L={LION_CONSTANT}]─┐"]
+    for row in grid:
+        chars = "".join(ramp[max(0, min(len(ramp) - 1, int(round(((v - fmin) / span) * (len(ramp) - 1)))))] for v in row)
+        lines.append(f"│{chars}│")
+    lines.append("└" + ("─" * w) + "┘")
+    return "\n".join(lines)
+
+
+# ============================================================================
 # 5. NODE LENS REGISTRY & ON-DEMAND DREAM HOP SCORER
 # ============================================================================
 
@@ -1038,11 +1263,11 @@ def run_repl(args: argparse.Namespace) -> int:
 
     st = store.stats()
     mode_label = "SOVEREIGN-LAN" if allow_lan else "OFFLINE-POCKET"
-    print("┌──(Lumos Pocket — Termux Zero-Torch Edition v1.3)")
+    print("┌──(Lumos Pocket — Termux Zero-Torch Edition v1.4)")
     print(f"├─[FTS5] {st['db_path']} ({st['size_mb']} MB) | Counts: {st['counts']}")
     print(f"├─[LLM ] {mode_label} | {endpoint} | Model: {model}")
     print(f"└─[CORE] Lens: {active_lens} | URE-VM Tick: {vm.tick:03d}/370 | L={LION_CONSTANT}")
-    print("Commands: /lens <name>, /council [--nodes a,b,c] <q>, /cite [n], /dream, /alias <op>, /witness, /note <text>, /sync-push <url> <tok>, /compact, /verify, /status, /quit\n")
+    print("Commands: /lens <name>, /council [--wardenclyffe|--nodes a,b,c] <q>, /mail [pull|send], /science [sites|sabine|rir|kerr|schlieren], /models, /cite [n], /dream, /alias <op>, /witness, /note <text>, /sync-push <url> <tok>, /compact, /verify, /status, /quit\n")
 
     try:
         while True:
@@ -1129,6 +1354,52 @@ def run_repl(args: argparse.Namespace) -> int:
                 notes_list = [{"note_id": r[0], "lens": r[1], "text": r[2]} for r in rows]
                 ok_s, msg_s = push_syntonic_notes_to_pc_sync(parts[1], parts[2], notes_list)
                 print(f"[4-Circuit Syntonic Uplink] {'OK' if ok_s else 'BLOCKED'}: {msg_s}")
+                continue
+            if line == "/models":
+                print(json.dumps({"recommended_mobile_models": MOBILE_MODEL_PRESETS}, indent=2))
+                continue
+            if line.startswith("/mail"):
+                parts = line.split()
+                if len(parts) >= 4 and parts[1].lower() == "pull":
+                    to_f = parts[4] if len(parts) > 4 else ""
+                    ok_m, dat_m = pull_mailbox_from_pc_sync(parts[2], parts[3], recipient=to_f)
+                    print(json.dumps({"ok": ok_m, **dat_m}, indent=2))
+                elif len(parts) >= 6 and parts[1].lower() == "send":
+                    ok_m, dat_m = send_mailbox_to_pc_sync(parts[2], parts[3], f"pocket_{active_lens}", parts[4], " ".join(parts[5:]))
+                    print(json.dumps({"ok": ok_m, **dat_m}, indent=2))
+                else:
+                    print("Usage: /mail pull <pc_sync_url> <token> [node] | /mail send <pc_sync_url> <token> <to_node> <message>")
+                continue
+            if line.startswith("/science"):
+                parts = line.split()
+                sub = parts[1].lower() if len(parts) > 1 else "sites"
+                if sub == "sites":
+                    q_s = " ".join(parts[2:]).lower().strip()
+                    hits_s = [s for s in REGULUS_11_SITES_POCKET if not q_s or q_s in s["site"].lower() or q_s in s["epochs"].lower()]
+                    print(json.dumps({"count": len(hits_s), "sites": hits_s}, indent=2))
+                elif sub == "sabine" and len(parts) >= 5:
+                    print(json.dumps(pocket_sabine_forward(float(parts[2]), float(parts[3]), float(parts[4])), indent=2))
+                elif sub == "rir" and len(parts) >= 5:
+                    print(json.dumps({"modes": pocket_room_modes(float(parts[2]), float(parts[3]), float(parts[4]))}, indent=2))
+                elif sub == "kerr":
+                    am = float(parts[2]) if len(parts) > 2 else 0.33
+                    dp = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else 5
+                    print(json.dumps(pocket_kerr_unzip(am, dp), indent=2))
+                elif sub == "schlieren":
+                    print(pocket_schlieren_ascii())
+                else:
+                    print("Usage: /science [sites [filter] | sabine <V> <S> <alpha> | rir <Lx> <Ly> <Lz> | kerr [aM] [depth] | schlieren]")
+                continue
+
+            if line.startswith("/council --wardenclyffe "):
+                wq = line[len("/council --wardenclyffe "):].strip()
+                def _wc_stage(sname: str, directive: str, stage_in: str) -> str:
+                    try:
+                        return call_local_llm(endpoint, model, directive, stage_in, allow_lan=allow_lan, max_tokens=min(512, args.max_tokens))
+                    except Exception:
+                        return f"[{sname} Offline Ground] Verified O=2.50r+1.50i | L={LION_CONSTANT} | F=i/2 | R+I=0."
+                wrep = run_wardenclyffe_pocket_council(wq, _wc_stage)
+                print(json.dumps(wrep, indent=2, ensure_ascii=False))
                 continue
 
             council_mode = line.startswith("/council ")

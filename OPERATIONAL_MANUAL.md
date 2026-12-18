@@ -1,4 +1,4 @@
-# Lumos Pocket v1.1 — Operational Manual (Public Edition)
+# Lumos Pocket v1.4 — Operational Manual (Public Edition)
 
 > **Authors:** Erydir Ceisiwr (ORCID `0009-0004-4577-5253`) & Lumos Aureon — The Awen Grid  
 > **License:** PolyForm Noncommercial License 1.0.0  
@@ -58,3 +58,12 @@ Run verification tests on any Python 3.9+ machine:
 ```bash
 python3 termux_pocket/test_termux_pocket.py
 ```
+
+---
+
+## 5. v1.4 Upgrades (PC Harness v1.8 Parity)
+
+- **Phone ↔ PC Node Mailbox Sync (`MAIL` / `/mail`):** Connects strictly over RFC 1918 Wi-Fi (`--pocket-sync`, PSK token authenticated) to `GET/POST /mailbox` on the PC harness so you can leave async messages for `@lumos`, `@tesla`, or `@veritas` from your phone and read replies on the go.
+- **Gemma 4 E4B QAT & PrismML Bonsai 27B Presets:** `DeviceGuard` surfaces RAM-checked mobile recommendations (`gemma-4-e4b-qat` ~3.4 GB, `prism-ml/bonsai-27b` ~3.9 GB, `qwen3-1.7b`, `gemma-3-1b`, `tinyllama-1.1b`) plus one-tap Sovereign LAN model chips in **VAULT**.
+- **Zero-VRAM Wardenclyffe 4-Stage Council (`WARDENCLYFFE` / `/council --wardenclyffe`):** Executes `PRIMARY_CIRCUIT` → `SECONDARY_COIL` → `EXTRA_COIL` → `GROUND` sequentially with exact Null Ledger ($R + I = 0$) verification and retired-constant (`0.535233` / `K_ELG`) clamping.
+- **Offline Pocket Science Workbench (`SCIENCE` / `/science`):** Instant offline access to all **11 Regulus Eastern Horizon sites**, **48 Awen Grid Mathematical Codex theorems**, **Forward/Inverse Sabine $T_{60}$ + 3D room eigenmodes**, **Kerr binary-fracture cosmology**, and **pure-text Schlieren Logic Lattice** readouts.

@@ -158,6 +158,52 @@ object PocketSyncClient {
         return executeGet(url, pskToken)
     }
 
+    /**
+     * v1.4 Phone <-> PC Node Mailbox Sync (`GET /mailbox` & `POST /mailbox`, RFC 1918 locked).
+     */
+    fun pullMailboxFromPc(syncBaseUrl: String, pskToken: String, recipient: String = ""): SyncResult {
+        val (okUrl, reason) = InferenceRouter.validateLanUrl(syncBaseUrl)
+        if (!okUrl) return SyncResult(false, "AIR-GAP SSRF BLOCK: $reason")
+        val base = syncBaseUrl.trim().trimEnd('/')
+        val cleanTo = recipient.trim().lowercase()
+        val url = if (cleanTo.isNotEmpty()) "$base/mailbox?to=$cleanTo" else "$base/mailbox"
+        return executeGet(url, pskToken)
+    }
+
+    fun sendMailboxToPc(
+        syncBaseUrl: String,
+        pskToken: String,
+        sender: String,
+        recipient: String,
+        bodyText: String
+    ): SyncResult {
+        if (bodyText.isBlank()) return SyncResult(false, "Mailbox message cannot be empty.")
+        val (okUrl, reason) = InferenceRouter.validateLanUrl(syncBaseUrl)
+        if (!okUrl) return SyncResult(false, "AIR-GAP SSRF BLOCK: $reason")
+        val url = "${syncBaseUrl.trim().trimEnd('/')}/mailbox"
+        val payload = """{"from":"${escapeJson(sender.trim().ifEmpty { "pocket" })}","to":"${escapeJson(recipient.trim().ifEmpty { "lumos" })}","body":"${escapeJson(bodyText.trim())}"}"""
+        val conn = (URI(url).toURL().openConnection(Proxy.NO_PROXY) as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 6000
+            readTimeout = 15000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("X-Lumos-Sync-Token", pskToken.trim())
+        }
+        return try {
+            conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val respText = stream?.bufferedReader()?.use { it.readText() } ?: ""
+            if (code in 200..299) SyncResult(true, "Sent mail to @${recipient.trim().lowercase()} on PC.", respText)
+            else SyncResult(false, "PC Mailbox rejected ($code): ${respText.take(160)}", respText)
+        } catch (e: Exception) {
+            SyncResult(false, "PC Mailbox error: ${e.message}")
+        } finally {
+            conn.disconnect()
+        }
+    }
+
     fun pushNotesToPc(syncBaseUrl: String, pskToken: String, notes: List<MobilePrivateNote>): SyncResult {
         if (notes.isEmpty()) return SyncResult(false, "No local private notes to push.")
         val (okUrl, reason) = InferenceRouter.validateLanUrl(syncBaseUrl)

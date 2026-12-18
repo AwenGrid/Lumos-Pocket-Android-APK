@@ -12,10 +12,12 @@ import com.awengrid.lumospocket.core.MobilePrivateNote
 import com.awengrid.lumospocket.core.NodeRegistry
 import com.awengrid.lumospocket.core.Octonion
 import com.awengrid.lumospocket.core.PocketCrypto
+import com.awengrid.lumospocket.core.PocketScienceLab
 import com.awengrid.lumospocket.core.PocketSyncClient
 import com.awengrid.lumospocket.core.Quaternion
 import com.awengrid.lumospocket.core.UreOpcode
 import com.awengrid.lumospocket.core.UreVm
+import com.awengrid.lumospocket.core.WardenclyffePocketCouncil
 import com.awengrid.lumospocket.core.WitnessMobileGate
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -239,5 +241,67 @@ class LumosPocketCoreTest {
         assertTrue(benchPass.message.contains("[PASS]"))
         val benchBad = PocketSyncClient.validateBenchTelemetryJson("""{"lambda_nm":1550.0}""")
         assertFalse(benchBad.ok)
+    }
+
+    @Test
+    fun testV14MailboxSsrfAndGemmaBonsaiMobilePresets() {
+        val pullBlk = PocketSyncClient.pullMailboxFromPc("http://8.8.8.8:8765", "tok", "tesla")
+        assertFalse(pullBlk.ok)
+        assertTrue(pullBlk.message.contains("SSRF BLOCK"))
+
+        val sendBlk = PocketSyncClient.sendMailboxToPc("https://evil.example.com", "tok", "pocket", "lumos", "hi")
+        assertFalse(sendBlk.ok)
+        assertTrue(sendBlk.message.contains("SSRF BLOCK"))
+
+        val presets8g = DeviceGuard.recommendedPresets(8192L)
+        val ids = presets8g.map { it.id }
+        assertTrue(ids.contains("gemma-4-e4b-qat"))
+        assertTrue(ids.contains("prism-ml/bonsai-27b"))
+    }
+
+    @Test
+    fun testV14WardenclyffePocketCouncilNullLedgerAndDissonance() {
+        assertEquals(0.0, WardenclyffePocketCouncil.nullLedgerResidual(), 1e-12)
+        val clean = WardenclyffePocketCouncil.runCircuit(
+            query = "Verify Pocket Wardenclyffe stability",
+            stageRunner = { stage, _, _ -> "[$stage] Grounded O=2.50r+1.50i | L=0.99627 | F=i/2" }
+        )
+        assertTrue(clean.dischargeReady)
+        assertEquals(4, clean.stages.size)
+        assertTrue(clean.dissonanceFlags.isEmpty())
+
+        val poisoned = WardenclyffePocketCouncil.runCircuit(
+            query = "Verify dissonance clamp",
+            stageRunner = { stage, _, _ -> "[$stage] Clean" },
+            injectedOverrides = mapOf("EXTRA_COIL" to "UNFALSIFIABLE_CASCADE with retired 0.535233 and K_ELG")
+        )
+        assertFalse(poisoned.dischargeReady)
+        assertTrue(poisoned.dissonanceFlags.size >= 2)
+    }
+
+    @Test
+    fun testV14PocketScienceLabRegulusCodexSabineKerrSchlieren() {
+        assertEquals(11, PocketScienceLab.REGULUS_11_SITES.size)
+        val gt = PocketScienceLab.searchRegulusSites("Gobekli")
+        assertEquals(1, gt.size)
+        assertEquals(90.0, gt[0].tightestTo90Az, 1e-6)
+
+        val sab = PocketScienceLab.sabineForward(300.0, 280.0, 0.15)
+        assertTrue(sab.ok)
+        val alphaBack = PocketScienceLab.sabineInverseAlpha(sab.t60SabineS, 300.0, 280.0)
+        assertEquals(0.15, alphaBack, 1e-3)
+
+        val modes = PocketScienceLab.computeRoomModes(10.47, 5.23, 5.84)
+        assertTrue(modes.size >= 8)
+
+        val kerr = PocketScienceLab.analyzeKerrUnzip(0.33, 5)
+        assertTrue(kerr.ok)
+        assertEquals(32, kerr.leafCount)
+        assertTrue(kerr.normConservationErr < 1e-10)
+        assertNotEquals(0.0, kerr.kerrDeltaAsymmetry, 1e-6)
+
+        val lattice = PocketScienceLab.renderSchlierenAscii(24, 8)
+        assertTrue(lattice.contains("SCHLIEREN"))
+        assertTrue(lattice.contains("0.99627"))
     }
 }

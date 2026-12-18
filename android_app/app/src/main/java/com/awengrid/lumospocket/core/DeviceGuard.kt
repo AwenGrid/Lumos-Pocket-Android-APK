@@ -15,6 +15,14 @@ data class DeviceHealth(
     val recommendedMaxContext: Int
 )
 
+data class MobileModelPreset(
+    val id: String,
+    val label: String,
+    val approxSizeMb: Long,
+    val minRamMb: Long,
+    val role: String
+)
+
 /**
  * Android Mobile RAM & Thermal Guard (Mobile analogue of desktop `QTESafetyGuard`).
  *
@@ -22,8 +30,20 @@ data class DeviceHealth(
  *  - Blocks 7B+ GGUF files (> 4.5 GB) from loading on devices with <= 8.5 GB total RAM
  *  - Recommends 4,096-8,192 token context cap depending on available LPDDR headroom
  *  - Monitors Android `PowerManager.currentThermalStatus` (API 29+) to warn before thermal throttling
+ *  - v1.4 Curated Mobile GGUF Presets incl. Gemma 4 E4B QAT (~3.4 GB) & PrismML Bonsai 27B (~3.9 GB)
  */
 object DeviceGuard {
+
+    val RECOMMENDED_MOBILE_PRESETS: List<MobileModelPreset> = listOf(
+        MobileModelPreset("gemma-4-e4b-qat", "Gemma 4 E4B QAT", 3400L, 7500L, "Flagship compact reasoning + tool use (~3.4 GB)"),
+        MobileModelPreset("prism-ml/bonsai-27b", "PrismML Bonsai 27B (1-bit)", 3900L, 8000L, "27B reasoning in phone-class 3.9 GB footprint"),
+        MobileModelPreset("qwen3-1.7b-q4", "Qwen3 1.7B Q4_K_M", 1250L, 4096L, "Ultra-fast battery-friendly daily driver"),
+        MobileModelPreset("gemma-3-1b-it-q4", "Gemma 3 1B IT Q4", 850L, 3500L, "Instant prefill on any 6-8 GB phone"),
+        MobileModelPreset("tinyllama-1.1b-q4", "TinyLlama 1.1B Q4", 680L, 3000L, "Minimum-RAM fallback")
+    )
+
+    fun recommendedPresets(totalRamMb: Long): List<MobileModelPreset> =
+        RECOMMENDED_MOBILE_PRESETS.filter { totalRamMb >= it.minRamMb }
 
     fun inspect(context: Context): DeviceHealth {
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager

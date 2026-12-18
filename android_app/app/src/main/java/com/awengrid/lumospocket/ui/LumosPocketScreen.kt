@@ -44,10 +44,13 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.awengrid.lumospocket.core.CodexTheoremRecord
+import com.awengrid.lumospocket.core.DeviceGuard
 import com.awengrid.lumospocket.core.DeviceHealth
 import com.awengrid.lumospocket.core.ExecutionMode
 import com.awengrid.lumospocket.core.FtsHit
 import com.awengrid.lumospocket.core.PackStats
+import com.awengrid.lumospocket.core.PocketScienceLab
 import com.awengrid.lumospocket.core.UreConstants
 
 private val BgDeep = Color(0xFF0A0F1E)
@@ -77,13 +80,16 @@ data class PocketUiState(
     val isModelReady: Boolean = false,
     val isGenerating: Boolean = false,
     val councilEnabled: Boolean = false,
+    val wardenclyffeEnabled: Boolean = false,
     val councilSpecialist: String = "",
     val saveCouncilToNotes: Boolean = true,
     val encryptNotes: Boolean = true,
     val lanUrl: String = "http://192.168.1.100:1234/v1",
-    val lanModel: String = "openai/gpt-oss-20b",
+    val lanModel: String = "prism-ml/bonsai-27b",
     val pocketSyncUrl: String = "http://192.168.1.100:8765",
     val pocketSyncToken: String = "",
+    val mailboxPreview: String = "No PC mail synced yet. Tap Pull Inbox.",
+    val codexTheorems: List<CodexTheoremRecord> = emptyList(),
     val witnessSummary: String = "WITNESS 6/6",
     val sentinelLoaded: Boolean = false,
     val packStats: PackStats = PackStats("No pack imported", 0.0, emptyMap(), 0),
@@ -111,10 +117,15 @@ fun LumosPocketScreen(
     onPickGgufModel: () -> Unit,
     onPickPromptFile: () -> Unit,
     onPickSentinelJson: () -> Unit,
-    onToggleCouncil: (Boolean) -> Unit
+    onToggleCouncil: (Boolean) -> Unit,
+    onToggleWardenclyffe: (Boolean) -> Unit,
+    onPullMailboxFromPc: (String) -> Unit,
+    onSendMailboxToPc: (String, String) -> Unit
 ) {
     var inputText by remember { mutableStateOf("") }
     var showSettings by remember { mutableStateOf(false) }
+    var showScienceLab by remember { mutableStateOf(false) }
+    var showMailbox by remember { mutableStateOf(false) }
     var showCitationsFor by remember { mutableStateOf<List<FtsHit>?>(null) }
 
     Scaffold(
@@ -133,7 +144,7 @@ fun LumosPocketScreen(
                 ) {
                     Column {
                         Text(
-                            text = "LUMOS POCKET v1.3",
+                            text = "LUMOS POCKET v1.4",
                             color = GoldAccent,
                             fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace,
@@ -276,6 +287,48 @@ fun LumosPocketScreen(
                         )
                     }
                     Surface(
+                        color = if (state.wardenclyffeEnabled) GoldAccent else CardAccent,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.clickable { onToggleWardenclyffe(!state.wardenclyffeEnabled) }
+                    ) {
+                        Text(
+                            text = if (state.wardenclyffeEnabled) "WARDENCLYFFE: ON" else "WARDENCLYFFE",
+                            color = if (state.wardenclyffeEnabled) BgDeep else GoldAccent,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                        )
+                    }
+                    Surface(
+                        color = CardAccent,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.clickable { showMailbox = true }
+                    ) {
+                        Text(
+                            text = "MAIL",
+                            color = GreenOk,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                        )
+                    }
+                    Surface(
+                        color = CardAccent,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.clickable { showScienceLab = true }
+                    ) {
+                        Text(
+                            text = "SCIENCE",
+                            color = CyanAccent,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                        )
+                    }
+                    Surface(
                         color = CardAccent,
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.clickable { onRunWitnessCheck() }
@@ -411,7 +464,7 @@ fun LumosPocketScreen(
             containerColor = CardDark,
             titleContentColor = GoldAccent,
             textContentColor = TextMain,
-            title = { Text("Sovereign Vault & Runtime v1.2", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold) },
+            title = { Text("Sovereign Vault & Runtime v1.4", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold) },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -447,6 +500,14 @@ fun LumosPocketScreen(
                         }
                     }
                     Text("Local Model: ${state.loadedGgufName}", fontSize = 11.sp, color = TextMuted)
+                    val fitPresets = DeviceGuard.recommendedPresets(state.deviceHealth.totalRamMb)
+                    Text(
+                        "Recommended Mobile GGUFs (${state.deviceHealth.totalRamMb}MB RAM):\n" +
+                            fitPresets.joinToString("\n") { "• ${it.label} (~${it.approxSizeMb}MB) — ${it.role}" },
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = CyanAccent
+                    )
                     OutlinedTextField(
                         value = specialistEdit,
                         onValueChange = { specialistEdit = it },
@@ -455,6 +516,26 @@ fun LumosPocketScreen(
                     )
                     HorizontalDivider(color = Color(0xFF334155))
                     Text("Sovereign LAN Bridge (RFC 1918 Wi-Fi Only)", fontSize = 12.sp, color = CyanAccent, fontWeight = FontWeight.Bold)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf("prism-ml/bonsai-27b", "openai/gpt-oss-20b", "google/gemma-4-12b", "gemma4:e4b").forEach { presetId ->
+                            Surface(
+                                color = if (lanModelEdit == presetId) GoldAccent else CardAccent,
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier.clickable { lanModelEdit = presetId }
+                            ) {
+                                Text(
+                                    text = presetId,
+                                    color = if (lanModelEdit == presetId) BgDeep else TextMain,
+                                    fontSize = 10.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
                     OutlinedTextField(
                         value = lanUrlEdit,
                         onValueChange = { lanUrlEdit = it },
@@ -548,6 +629,198 @@ fun LumosPocketScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showCitationsFor = null }) {
+                    Text("DONE", color = GoldAccent)
+                }
+            }
+        )
+    }
+
+    // v1.4 Phone <-> PC Node Mailbox Sync Dialog
+    if (showMailbox) {
+        var mailTo by remember { mutableStateOf("tesla") }
+        var mailBody by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showMailbox = false },
+            containerColor = CardDark,
+            titleContentColor = GreenOk,
+            textContentColor = TextMain,
+            title = { Text("Phone <-> PC Node Mailbox (v1.4)", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        "Syncs via PC `--pocket-sync` (RFC 1918 only): ${state.pocketSyncUrl}",
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = TextMuted
+                    )
+                    OutlinedTextField(
+                        value = mailTo,
+                        onValueChange = { mailTo = it },
+                        label = { Text("Recipient Node (e.g. lumos, tesla, veritas)", fontSize = 10.sp) },
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = mailBody,
+                        onValueChange = { mailBody = it },
+                        label = { Text("Message to leave on PC Mailbox", fontSize = 10.sp) },
+                        maxLines = 3
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = {
+                            if (mailBody.isNotBlank()) {
+                                onSendMailboxToPc(mailTo.trim(), mailBody.trim())
+                                mailBody = ""
+                            }
+                        }) {
+                            Text("Send Mail -> PC", fontSize = 11.sp)
+                        }
+                        OutlinedButton(onClick = { onPullMailboxFromPc(mailTo.trim()) }) {
+                            Text("Pull Inbox", fontSize = 11.sp, color = CyanAccent)
+                        }
+                    }
+                    HorizontalDivider(color = Color(0xFF334155))
+                    Text(
+                        state.mailboxPreview,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = TextMain
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showMailbox = false }) {
+                    Text("CLOSE", color = GoldAccent)
+                }
+            }
+        )
+    }
+
+    // v1.4 Offline Scientific Reference Workbench Dialog
+    if (showScienceLab) {
+        var sciTab by remember { mutableStateOf("regulus") }
+        var searchQ by remember { mutableStateOf("") }
+        var volStr by remember { mutableStateOf("319.0") }
+        var areaStr by remember { mutableStateOf("292.0") }
+        var alphaStr by remember { mutableStateOf("0.05") }
+        var lxStr by remember { mutableStateOf("10.47") }
+        var lyStr by remember { mutableStateOf("5.23") }
+        var lzStr by remember { mutableStateOf("5.84") }
+        AlertDialog(
+            onDismissRequest = { showScienceLab = false },
+            containerColor = CardDark,
+            titleContentColor = CyanAccent,
+            textContentColor = TextMain,
+            title = { Text("Pocket Science Reference (Offline v1.4)", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                        listOf("regulus" to "11 Regulus", "codex" to "48 Codex", "acoustics" to "Sabine/RIR", "kerr" to "Kerr/Lattice").forEach { (k, lbl) ->
+                            Surface(
+                                color = if (sciTab == k) CyanAccent else CardAccent,
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier.clickable { sciTab = k }
+                            ) {
+                                Text(
+                                    lbl,
+                                    color = if (sciTab == k) BgDeep else TextMain,
+                                    fontSize = 10.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                    when (sciTab) {
+                        "regulus" -> {
+                            OutlinedTextField(value = searchQ, onValueChange = { searchQ = it }, label = { Text("Filter 11 sites", fontSize = 10.sp) }, singleLine = true)
+                            val sites = PocketScienceLab.searchRegulusSites(searchQ)
+                            sites.forEach { s ->
+                                Text(
+                                    "• ${s.site} (${s.epochs})\n  Az=${s.tightestTo90Az}° (dev ${s.devFrom90}°) | ${s.best90Event} ${s.best90Year} | East hits=${s.eastAlignedCount}",
+                                    fontSize = 10.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = TextMain
+                                )
+                            }
+                        }
+                        "codex" -> {
+                            OutlinedTextField(value = searchQ, onValueChange = { searchQ = it }, label = { Text("Search 48 theorems", fontSize = 10.sp) }, singleLine = true)
+                            val thms = PocketScienceLab.searchCodex(
+                                state.codexTheorems.ifEmpty { PocketScienceLab.FALLBACK_CODEX_THEOREMS },
+                                searchQ,
+                                limit = 12
+                            )
+                            thms.forEach { t ->
+                                Text(
+                                    "• [${t.id}] ${t.title} (${t.domain})\n  ${t.summary.take(180)}",
+                                    fontSize = 10.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = TextMain
+                                )
+                            }
+                        }
+                        "acoustics" -> {
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                OutlinedTextField(value = volStr, onValueChange = { volStr = it }, label = { Text("V m3", fontSize = 9.sp) }, modifier = Modifier.weight(1f), singleLine = true)
+                                OutlinedTextField(value = areaStr, onValueChange = { areaStr = it }, label = { Text("S m2", fontSize = 9.sp) }, modifier = Modifier.weight(1f), singleLine = true)
+                                OutlinedTextField(value = alphaStr, onValueChange = { alphaStr = it }, label = { Text("alpha", fontSize = 9.sp) }, modifier = Modifier.weight(1f), singleLine = true)
+                            }
+                            val sab = PocketScienceLab.sabineForward(
+                                volStr.toDoubleOrNull() ?: 0.0,
+                                areaStr.toDoubleOrNull() ?: 0.0,
+                                alphaStr.toDoubleOrNull() ?: 0.0
+                            )
+                            Text(
+                                if (sab.ok) "Sabine T60 = ${sab.t60SabineS}s | Eyring T60 = ${sab.t60EyringS}s" else sab.note,
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = GoldAccent
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                OutlinedTextField(value = lxStr, onValueChange = { lxStr = it }, label = { Text("Lx m", fontSize = 9.sp) }, modifier = Modifier.weight(1f), singleLine = true)
+                                OutlinedTextField(value = lyStr, onValueChange = { lyStr = it }, label = { Text("Ly m", fontSize = 9.sp) }, modifier = Modifier.weight(1f), singleLine = true)
+                                OutlinedTextField(value = lzStr, onValueChange = { lzStr = it }, label = { Text("Lz m", fontSize = 9.sp) }, modifier = Modifier.weight(1f), singleLine = true)
+                            }
+                            val modes = PocketScienceLab.computeRoomModes(
+                                lxStr.toDoubleOrNull() ?: 10.47,
+                                lyStr.toDoubleOrNull() ?: 5.23,
+                                lzStr.toDoubleOrNull() ?: 5.84
+                            )
+                            Text(
+                                "Lowest Room Modes:\n" + modes.take(8).joinToString(" | ") { "${it.label}=${it.freqHz}Hz" },
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = TextMain
+                            )
+                        }
+                        else -> {
+                            val kerr = PocketScienceLab.analyzeKerrUnzip(0.33, 5)
+                            Text(
+                                "Kerr Spin a/M=${kerr.kerrAM} | Leaves=${kerr.leafCount} | Fold Ratio=${kerr.foldNormRatio}\n" +
+                                    "Norm Err=${"%.2e".format(kerr.normConservationErr)} | Delta Asym=${kerr.kerrDeltaAsymmetry}",
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = GoldAccent
+                            )
+                            Text(
+                                PocketScienceLab.renderSchlierenAscii(width = 24, height = 8),
+                                fontSize = 9.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = CyanAccent
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showScienceLab = false }) {
                     Text("DONE", color = GoldAccent)
                 }
             }

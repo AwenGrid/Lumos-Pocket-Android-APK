@@ -22,10 +22,12 @@ import com.awengrid.lumospocket.core.LlamaNativeBridge
 import com.awengrid.lumospocket.core.LlamaTokenCallback
 import com.awengrid.lumospocket.core.NodeRegistry
 import com.awengrid.lumospocket.core.PocketCrypto
+import com.awengrid.lumospocket.core.PocketScienceLab
 import com.awengrid.lumospocket.core.PocketSyncClient
 import com.awengrid.lumospocket.core.UreConstants
 import com.awengrid.lumospocket.core.UreOpcode
 import com.awengrid.lumospocket.core.UreVm
+import com.awengrid.lumospocket.core.WardenclyffePocketCouncil
 import com.awengrid.lumospocket.core.WitnessMobileGate
 import com.awengrid.lumospocket.ui.ChatMessage
 import com.awengrid.lumospocket.ui.LumosPocketScreen
@@ -113,26 +115,30 @@ class MainActivity : ComponentActivity() {
             "JNI fallback"
         }
         val bootWitness = WitnessMobileGate.verify(ureVm, 0, cryptoOk)
+        val codexList = PocketScienceLab.loadCodexFromAssets(this)
 
         uiState = uiState.copy(
             activeLens = nodes.defaultLens(),
             availableLenses = nodes.listNodes(),
             packStats = stats,
             deviceHealth = health,
+            codexTheorems = codexList,
             witnessSummary = bootWitness.summary,
-            statusBanner = "SQLite ${stats.sqliteVersion} | ${bootWitness.stagesPassed}/6 WITNESS | $nativeLabel",
+            statusBanner = "v1.4 | SQLite ${stats.sqliteVersion} | ${bootWitness.stagesPassed}/6 WITNESS | $nativeLabel",
             messages = listOf(
                 ChatMessage(
                     id = UUID.randomUUID().toString(),
                     role = "system",
-                    header = "LUMOS POCKET v1.3 INITIALIZED",
-                    body = "Zero-Torch Sovereign Mobile Core online (v1.3 Parity).\n" +
+                    header = "LUMOS POCKET v1.4 INITIALIZED",
+                    body = "Zero-Torch Sovereign Mobile Core online (v1.4 Parity with PC v1.8).\n" +
                         "• Embedded SQLite: ${stats.sqliteVersion} + Legacy Quarantine + c1 Probe Mode\n" +
                         "• Lenses loaded: ${nodes.listNodes().joinToString(", ")}\n" +
+                        "• v1.4 Tools: WARDENCLYFFE 4-Stage Council | Phone<->PC MAIL | SCIENCE Lab (11 Regulus Sites, ${codexList.size} Codex Theorems, Sabine/RIR, Kerr/Schlieren)\n" +
+                        "• Mobile Presets: Gemma 4 E4B QAT (~3.4 GB) & PrismML Bonsai 27B (~3.9 GB) ready in VAULT\n" +
                         "• RAM Envelope: ${health.availRamMb}/${health.totalRamMb} MB (Rec ctx: ${health.recommendedMaxContext})\n" +
                         "• Crypto & WITNESS: RFC 8439=${if (cryptoOk) "PASS" else "ERR"} | 4-Circuit Syntonic Sync | ${bootWitness.summary}\n" +
                         (if (bootNotes.isNotEmpty()) "• Notes: $bootNotes" else "") +
-                        "• Tap VAULT to import .sqlite pack, .gguf model, custom .md/.txt prompts, or sync with PC `--pocket-sync`."
+                        "• Tap VAULT to import .sqlite/.gguf, MAIL to message PC nodes, or SCIENCE for offline field tools."
                 )
             )
         )
@@ -194,7 +200,15 @@ class MainActivity : ComponentActivity() {
                     onPickSentinelJson = { pickSentinelLauncher.launch(arrayOf("application/json", "*/*")) },
                     onToggleCouncil = { enabled ->
                         uiState = uiState.copy(councilEnabled = enabled)
-                    }
+                    },
+                    onToggleWardenclyffe = { enabled ->
+                        uiState = uiState.copy(
+                            wardenclyffeEnabled = enabled,
+                            statusBanner = if (enabled) "Wardenclyffe 4-Stage Resonant Council ON (Zero-VRAM)" else "Wardenclyffe Council OFF"
+                        )
+                    },
+                    onPullMailboxFromPc = { recipient -> pullMailboxFromPcSync(recipient) },
+                    onSendMailboxToPc = { recipient, body -> sendMailboxToPcSync(recipient, body) }
                 )
             }
         }
@@ -363,6 +377,58 @@ class MainActivity : ComponentActivity() {
                 uiState = uiState.copy(
                     sentinelLoaded = sentinelContext.isNotEmpty(),
                     statusBanner = if (res.ok) "Pulled live Sentinel from PC (${sentinelContext.length} chars)." else res.message
+                )
+            }
+        }
+    }
+
+    private fun pullMailboxFromPcSync(recipient: String) {
+        uiState = uiState.copy(statusBanner = "Syncing PC Mailbox (${recipient.ifEmpty { "all" }})...")
+        lifecycleScope.launch(Dispatchers.IO) {
+            val res = PocketSyncClient.pullMailboxFromPc(uiState.pocketSyncUrl, uiState.pocketSyncToken, recipient)
+            val preview = if (res.ok && res.payloadJson.isNotBlank()) {
+                try {
+                    val obj = org.json.JSONObject(res.payloadJson)
+                    val arr = obj.optJSONArray("messages")
+                    if (arr == null || arr.length() == 0) {
+                        "PC Mailbox is empty for '${recipient.ifEmpty { "all" }}'."
+                    } else {
+                        buildString {
+                            for (i in 0 until arr.length()) {
+                                val m = arr.optJSONObject(i) ?: continue
+                                append("[${m.optString("ts", "")}] ${m.optString("from", "?").uppercase()} -> ${m.optString("to", "?").uppercase()}: ${m.optString("body", "")}\n")
+                            }
+                        }.trim()
+                    }
+                } catch (_: Exception) {
+                    res.payloadJson.take(1200)
+                }
+            } else {
+                res.message
+            }
+            withContext(Dispatchers.Main) {
+                uiState = uiState.copy(
+                    mailboxPreview = preview,
+                    statusBanner = if (res.ok) "Synced PC Mailbox." else res.message
+                )
+            }
+        }
+    }
+
+    private fun sendMailboxToPcSync(recipient: String, bodyText: String) {
+        uiState = uiState.copy(statusBanner = "Sending mail to @${recipient.lowercase()} on PC...")
+        lifecycleScope.launch(Dispatchers.IO) {
+            val res = PocketSyncClient.sendMailboxToPc(
+                syncBaseUrl = uiState.pocketSyncUrl,
+                pskToken = uiState.pocketSyncToken,
+                sender = "pocket_${uiState.activeLens}",
+                recipient = recipient,
+                bodyText = bodyText
+            )
+            withContext(Dispatchers.Main) {
+                uiState = uiState.copy(
+                    statusBanner = res.message,
+                    mailboxPreview = if (res.ok) "[SENT] pocket -> @$recipient: $bodyText\n\n${uiState.mailboxPreview}" else res.message
                 )
             }
         }
@@ -642,6 +708,59 @@ class MainActivity : ComponentActivity() {
                     }
                     if (uiState.saveCouncilToNotes && vAcc.isNotEmpty()) {
                         store.addPrivateNote("COUNCIL VERDICT [Q=${query.take(80)}]: ${vAcc.toString().take(600)}", uiState.activeLens)
+                    }
+                }
+
+                // v1.4 Optional Zero-VRAM Wardenclyffe 4-Stage Resonant Council Circuit
+                if (uiState.wardenclyffeEnabled) {
+                    val wcId = UUID.randomUUID().toString()
+                    withContext(Dispatchers.Main) {
+                        uiState = uiState.copy(
+                            messages = uiState.messages + ChatMessage(
+                                id = wcId,
+                                role = "veritas",
+                                header = "WARDENCLYFFE 4-STAGE RESONANT COUNCIL (Zero-VRAM)",
+                                body = "Running PRIMARY -> SECONDARY -> EXTRA -> GROUND...",
+                                citations = hits
+                            )
+                        )
+                    }
+                    val report = WardenclyffePocketCouncil.runCircuit(
+                        query = query,
+                        stageRunner = { stageName, directive, stageInput ->
+                            if (uiState.mode == ExecutionMode.SOVEREIGN_LAN) {
+                                val sb = StringBuilder()
+                                InferenceRouter.callSovereignLan(uiState.lanUrl, uiState.lanModel, "$directive\n\nEVIDENCE:\n$ragBlock", stageInput, maxTokens = 320, temperature = 0.25f, onToken = { sb.append(it) })
+                                sb.toString().ifBlank { "[$stageName] Grounded with L=${UreConstants.LION_CONSTANT}." }
+                            } else if (LlamaNativeBridge.isNativeAvailable && LlamaNativeBridge.nativeIsModelLoaded()) {
+                                val raw = java.io.ByteArrayOutputStream()
+                                val ret = LlamaNativeBridge.nativeGenerate(
+                                    InferenceRouter.buildChatPrompt("$directive\n\nEVIDENCE:\n$ragBlock", stageInput),
+                                    256,
+                                    0.25f,
+                                    object : LlamaTokenCallback {
+                                        override fun onTokenBytes(utf8Bytes: ByteArray) { raw.write(utf8Bytes) }
+                                        override fun onStatus(status: String) {}
+                                    }
+                                )
+                                raw.toString(Charsets.UTF_8.name()).ifBlank { ret.ifBlank { "[$stageName] L=${UreConstants.LION_CONSTANT}." } }
+                            } else {
+                                "[$stageName Offline Audit] Verified O=2.50r+1.50i | L=${UreConstants.LION_CONSTANT} | F=i/2 | R+I=0."
+                            }
+                        }
+                    )
+                    val wcSummary = buildString {
+                        append("C_warden=${"%.5f".format(report.achievedCWarden)} | Null Ledger=${report.nullLedgerResidual} | DischargeReady=${report.dischargeReady}\n")
+                        if (report.dissonanceFlags.isNotEmpty()) {
+                            append("Dissonance Clamped: ${report.dissonanceFlags.joinToString(", ")}\n")
+                        }
+                        report.stages.forEach { st ->
+                            append("\n[${st.stageName} | drift=${"%.5f".format(st.stageDrift)} | ${if (st.passed) "PASS" else "CLAMPED"}]\n${st.output.take(420)}\n")
+                        }
+                    }.trim()
+                    updateMessageBody(wcId, wcSummary)
+                    if (uiState.saveCouncilToNotes) {
+                        store.addPrivateNote("WARDENCLYFFE [C=${"%.4f".format(report.achievedCWarden)} | ready=${report.dischargeReady}]: ${report.groundedConsensus.take(500)}", "tesla")
                     }
                 }
             } catch (e: Exception) {

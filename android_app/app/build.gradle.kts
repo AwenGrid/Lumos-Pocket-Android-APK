@@ -11,8 +11,8 @@ android {
         applicationId = "com.awengrid.lumospocket"
         minSdk = 26
         targetSdk = 34
-        versionCode = 130
-        versionName = "1.3.0-pocket"
+        versionCode = 140
+        versionName = "1.4.0-pocket"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
