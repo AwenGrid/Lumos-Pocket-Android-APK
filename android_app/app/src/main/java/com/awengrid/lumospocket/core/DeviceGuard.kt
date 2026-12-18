@@ -91,7 +91,11 @@ object DeviceGuard {
 
     /**
      * Pure validation helper (also unit-testable on JVM):
-     * Enforces hard 8 GB Android RAM ceiling against oversized 7B+ GGUF models.
+     * Enforces realistic mmap-aware Android RAM ceiling:
+     *  - Blocks oversized 7B+ GGUF files (> 4,500 MB) on <= 8.5 GB phones
+     *  - Accounts for llama.cpp zero-copy mmap() + Android lmkd background-cache reclamation
+     *    so 3B Q4 (~2-3 GB), Gemma 4 E4B (~3.4 GB), and Bonsai 27B (~3.9 GB) load cleanly
+     *    even when ActivityManager.availMem reports 2.5-3.5 GB free.
      */
     fun canLoadGgufOnDevice(ggufSizeBytes: Long, totalRamMb: Long, availRamMb: Long): Pair<Boolean, String> {
         val sizeMb = ggufSizeBytes / (1024L * 1024L)
@@ -99,17 +103,26 @@ object DeviceGuard {
         if (totalRamMb <= 8700L && sizeMb > 4500L) {
             return Pair(
                 false,
-                "Blocked ${sizeMb}MB GGUF on ${totalRamMb}MB device (7B+ models cause Android OOM). Use a 1B-3B Q4 model (gemma-2b, tinyllama-1b, qwen3-1.7b) or toggle Sovereign LAN Mode."
+                "Blocked ${sizeMb}MB GGUF on ${totalRamMb}MB device (7B+ models cause Android OOM). Use a <=4.5GB GGUF (3B Q4, Gemma 4 E4B, Bonsai 27B) or toggle Sovereign LAN Mode."
             )
         }
-        // Rule 2: Require at least ~600 MB headroom above model weight size for KV cache + OS
-        if (availRamMb < (sizeMb + 600L) && sizeMb > 1800L) {
+        // Rule 2: Never exceed ~62% of total physical RAM on any device
+        val maxSafeForTotalMb = (totalRamMb * 62L) / 100L
+        if (totalRamMb > 0L && sizeMb > maxSafeForTotalMb) {
             return Pair(
                 false,
-                "Low free RAM (${availRamMb}MB free for ${sizeMb}MB model). Close background apps or pick a smaller 1B-2B Q4 GGUF."
+                "Blocked ${sizeMb}MB GGUF (exceeds 62% of ${totalRamMb}MB total RAM). Pick a smaller quant or use Sovereign LAN Mode."
             )
         }
-        return Pair(true, "OK (${sizeMb}MB GGUF fits ${totalRamMb}MB RAM envelope)")
+        // Rule 3: mmap() only requires immediate free RAM for KV cache + compute scratch + OS (~1,100 MB floor)
+        val minImmediateFreeMb = if (sizeMb >= 2500L) 1100L else 700L
+        if (availRamMb < minImmediateFreeMb) {
+            return Pair(
+                false,
+                "Critically low free RAM (${availRamMb}MB free; need >=${minImmediateFreeMb}MB for KV cache & OS). Close heavy apps and retry."
+            )
+        }
+        return Pair(true, "OK (${sizeMb}MB mmap GGUF fits ${totalRamMb}MB RAM envelope | ${availRamMb}MB immediate free)")
     }
 
     fun checkFile(context: Context, ggufFile: File): Pair<Boolean, String> {

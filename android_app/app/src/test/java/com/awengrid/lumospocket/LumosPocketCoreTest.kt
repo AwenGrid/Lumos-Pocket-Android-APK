@@ -89,8 +89,13 @@ class LumosPocketCoreTest {
         val gb = 1024L * 1024L * 1024L
         // 2B int4 (~1.6 GB) allowed on 8 GB phone with 4.2 GB free
         assertTrue(DeviceGuard.canLoadGgufOnDevice((1.6 * gb).toLong(), 8192L, 4200L).first)
-        // 7B Q4 (~4.8 GB) blocked on 8 GB phone
+        // 3B Q4 (~3.0 GB) & Bonsai 27B (~3.9 GB) allowed via mmap on 8 GB phone with 3.0 GB availMem
+        assertTrue(DeviceGuard.canLoadGgufOnDevice((3.0 * gb).toLong(), 8192L, 3000L).first)
+        assertTrue(DeviceGuard.canLoadGgufOnDevice((3.9 * gb).toLong(), 8192L, 2600L).first)
+        // 7B Q4 (~4.8 GB) still blocked on 8 GB phone
         assertFalse(DeviceGuard.canLoadGgufOnDevice((4.8 * gb).toLong(), 8192L, 5000L).first)
+        // Critically low free RAM (< 1100 MB) blocked for large models
+        assertFalse(DeviceGuard.canLoadGgufOnDevice((3.0 * gb).toLong(), 8192L, 800L).first)
     }
 
     @Test
