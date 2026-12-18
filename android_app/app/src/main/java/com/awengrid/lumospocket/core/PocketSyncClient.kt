@@ -159,6 +159,17 @@ object PocketSyncClient {
     }
 
     /**
+     * v1.5 Phone <-> PC LAN Grimoire Sync (`GET /grimoire/latest`, RFC 1918 locked).
+     * Pulls PC's cached NOAA/USGS/NASA/Schumann/Weather/RHC snapshot over local Wi-Fi while phone stays off-internet.
+     */
+    fun pullGrimoireFromPc(syncBaseUrl: String, pskToken: String): SyncResult {
+        val (okUrl, reason) = InferenceRouter.validateLanUrl(syncBaseUrl)
+        if (!okUrl) return SyncResult(false, "AIR-GAP SSRF BLOCK: $reason")
+        val url = "${syncBaseUrl.trim().trimEnd('/')}/grimoire/latest"
+        return executeGet(url, pskToken)
+    }
+
+    /**
      * v1.4 Phone <-> PC Node Mailbox Sync (`GET /mailbox` & `POST /mailbox`, RFC 1918 locked).
      */
     fun pullMailboxFromPc(syncBaseUrl: String, pskToken: String, recipient: String = ""): SyncResult {

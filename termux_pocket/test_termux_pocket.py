@@ -209,6 +209,17 @@ class TestTermuxPocket(unittest.TestCase):
         sch = lp.pocket_schlieren_ascii()
         self.assertIn("SCHLIEREN", sch)
 
+    def test_v15_pocket_grimoire_offline_and_lan_ssrf_guard(self):
+        g = lp.pocket_grimoire_reading()
+        self.assertTrue(g["ok"])
+        self.assertEqual(g["mode"], "offline-airgap")
+        self.assertIn("Regulus", g["stars"])
+        self.assertGreaterEqual(g["rhc"]["gridload"], 0.0)
+        self.assertLessEqual(g["rhc"]["gridload"], 100.0)
+        ok_b, dat_b = lp.pull_grimoire_from_pc_sync("http://8.8.8.8:8765", "tok")
+        self.assertFalse(ok_b)
+        self.assertIn("SSRF BLOCK", dat_b["error"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

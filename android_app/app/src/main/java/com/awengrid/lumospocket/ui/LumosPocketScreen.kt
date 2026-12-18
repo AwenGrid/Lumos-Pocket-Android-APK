@@ -52,6 +52,7 @@ import com.awengrid.lumospocket.core.DeviceHealth
 import com.awengrid.lumospocket.core.ExecutionMode
 import com.awengrid.lumospocket.core.FtsHit
 import com.awengrid.lumospocket.core.PackStats
+import com.awengrid.lumospocket.core.PocketGrimoireEngine
 import com.awengrid.lumospocket.core.PocketScienceLab
 import com.awengrid.lumospocket.core.UreConstants
 
@@ -92,6 +93,7 @@ data class PocketUiState(
     val pocketSyncUrl: String = "http://192.168.1.100:8765",
     val pocketSyncToken: String = "",
     val mailboxPreview: String = "No PC mail synced yet. Tap Pull Inbox.",
+    val grimoirePcSummary: String = "Offline mode (0 network). Tap Sync PC Live Feeds (LAN) when on home Wi-Fi.",
     val codexTheorems: List<CodexTheoremRecord> = emptyList(),
     val witnessSummary: String = "WITNESS 6/6",
     val sentinelLoaded: Boolean = false,
@@ -124,11 +126,13 @@ fun LumosPocketScreen(
     onToggleCouncil: (Boolean) -> Unit,
     onToggleWardenclyffe: (Boolean) -> Unit,
     onPullMailboxFromPc: (String) -> Unit,
-    onSendMailboxToPc: (String, String) -> Unit
+    onSendMailboxToPc: (String, String) -> Unit,
+    onPullGrimoireFromPc: () -> Unit
 ) {
     var inputText by remember { mutableStateOf("") }
     var showSettings by remember { mutableStateOf(false) }
     var showScienceLab by remember { mutableStateOf(false) }
+    var showGrimoire by remember { mutableStateOf(false) }
     var showMailbox by remember { mutableStateOf(false) }
     var showCitationsFor by remember { mutableStateOf<List<FtsHit>?>(null) }
 
@@ -148,7 +152,7 @@ fun LumosPocketScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "LUMOS POCKET v1.4",
+                        text = "LUMOS POCKET v1.5",
                         color = GoldAccent,
                         fontWeight = FontWeight.Bold,
                         fontFamily = FontFamily.Monospace,
@@ -317,6 +321,20 @@ fun LumosPocketScreen(
                         Text(
                             text = "MAIL",
                             color = GreenOk,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                        )
+                    }
+                    Surface(
+                        color = CardAccent,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.clickable { showGrimoire = true }
+                    ) {
+                        Text(
+                            text = "GRIMOIRE",
+                            color = GoldAccent,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace,
@@ -835,6 +853,128 @@ fun LumosPocketScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showScienceLab = false }) {
+                    Text("DONE", color = GoldAccent)
+                }
+            }
+        )
+    }
+
+    if (showGrimoire) {
+        var grimTab by remember { mutableStateOf("sky") }
+        var showAll24 by remember { mutableStateOf(false) }
+        val reading = remember(showGrimoire) { PocketGrimoireEngine.computeOfflineReading() }
+        AlertDialog(
+            onDismissRequest = { showGrimoire = false },
+            containerColor = CardDark,
+            titleContentColor = GoldAccent,
+            textContentColor = TextMain,
+            title = { Text("Gnostic Grimoire v1.5 (Offline)", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                        listOf("sky" to "Sky & Hours", "rhc" to "RHC Seismic", "preds" to "Predictions").forEach { (k, lbl) ->
+                            Surface(
+                                color = if (grimTab == k) GoldAccent else CardAccent,
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier.clickable { grimTab = k }
+                            ) {
+                                Text(
+                                    lbl,
+                                    color = if (grimTab == k) BgDeep else TextMain,
+                                    fontSize = 10.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                    when (grimTab) {
+                        "sky" -> {
+                            val h = reading.currentHour
+                            val m = reading.moon
+                            Text(
+                                "${reading.timestampLocal}\n${reading.locationLabel}\n" +
+                                    "Hour: ${h.glyph} ${h.ruler} #${h.num} (${h.phase}) · ${h.toneHz} Hz · until ${h.endLocal}\n" +
+                                    "Sun: ${reading.sunSign} ${reading.sunDeg}° · SR ${reading.sunriseLocal} / SS ${reading.sunsetLocal}\n" +
+                                    "Moon: ${m.name} (${m.phasePct}%, ${m.ageDays}d) · ${m.signGlyph} ${m.sign} ${m.signDeg}° · ${m.distKm} km · syz ${m.daysToSyzygy}d\n" +
+                                    "Sun->Regulus: ${reading.cazimiSepDeg}° (cazimi ${reading.cazimiDays}d) · Solstice ${reading.solsticeDays}d",
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = GoldAccent
+                            )
+                            HorizontalDivider(color = CardAccent)
+                            Text("5 Fixed Stars (Real-Time Alt/Az):", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = CyanAccent, fontFamily = FontFamily.Monospace)
+                            reading.stars.forEach { st ->
+                                val tag = if (st.anchorWindow) " [ANCHOR]" else ""
+                                Text(
+                                    "• ${st.name.padEnd(10)} alt ${st.altDeg}°  az ${st.azDeg}° (${if (st.aboveHorizon) "UP" else "down"})$tag",
+                                    fontSize = 10.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = if (st.anchorWindow) GoldAccent else TextMain
+                                )
+                            }
+                            TextButton(onClick = { showAll24 = !showAll24 }) {
+                                Text(if (showAll24) "Hide 24 Planetary Hours" else "Show All 24 Planetary Hours", color = CyanAccent, fontSize = 10.sp)
+                            }
+                            if (showAll24) {
+                                reading.allHours.forEach { ph ->
+                                    val mark = if (ph.isCurrent) " ◀ NOW" else ""
+                                    Text(
+                                        "${ph.phase.padEnd(5)} #${ph.num.toString().padStart(2)} ${ph.glyph} ${ph.ruler.padEnd(8)} ${ph.startLocal}-${ph.endLocal} (${ph.toneHz}Hz)$mark",
+                                        fontSize = 9.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = if (ph.isCurrent) GoldAccent else TextMuted
+                                    )
+                                }
+                            }
+                        }
+                        "rhc" -> {
+                            val r = reading.rhc
+                            Text(
+                                "OFFLINE BASELINE (${r.sourceLabel}):\n" +
+                                    "GRID LOAD: ${r.gridload}/100 — ${r.band}\n" +
+                                    "CME_I=${r.cmeI} | Atm_P=${r.atmP} | Crustal_S=${r.crustalS}\n" +
+                                    "Lunar Tidal: syzygy=${reading.moon.syzygyN} | perigee=${reading.moon.perigeeN}",
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = GoldAccent
+                            )
+                            HorizontalDivider(color = CardAccent)
+                            Button(
+                                onClick = { onPullGrimoireFromPc() },
+                                colors = ButtonDefaults.buttonColors(containerColor = CyanAccent),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Sync PC Live Feeds (RFC 1918 LAN)", color = BgDeep, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Text(
+                                state.grimoirePcSummary,
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = TextMain
+                            )
+                        }
+                        else -> {
+                            Text("Awen Grid Open Falsifiable Predictions:", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = CyanAccent, fontFamily = FontFamily.Monospace)
+                            reading.predictions.forEach { pr ->
+                                val cd = if (pr.countdownNote.isNotBlank()) " (${pr.countdownNote})" else ""
+                                Text(
+                                    "• [${pr.status}] ${pr.title}\n  ${pr.value}$cd",
+                                    fontSize = 10.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = TextMain
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showGrimoire = false }) {
                     Text("DONE", color = GoldAccent)
                 }
             }

@@ -22,6 +22,7 @@ import com.awengrid.lumospocket.core.LlamaNativeBridge
 import com.awengrid.lumospocket.core.LlamaTokenCallback
 import com.awengrid.lumospocket.core.NodeRegistry
 import com.awengrid.lumospocket.core.PocketCrypto
+import com.awengrid.lumospocket.core.PocketGrimoireEngine
 import com.awengrid.lumospocket.core.PocketScienceLab
 import com.awengrid.lumospocket.core.PocketSyncClient
 import com.awengrid.lumospocket.core.UreConstants
@@ -133,21 +134,21 @@ class MainActivity : ComponentActivity() {
             loadedGgufName = if (alreadyLoaded) savedGgufLabel else if (savedGgufFile.exists()) "$savedGgufLabel (tap VAULT -> Reload)" else "No GGUF loaded",
             isModelReady = alreadyLoaded,
             witnessSummary = bootWitness.summary,
-            statusBanner = "v1.4 | SQLite ${stats.sqliteVersion} | ${bootWitness.stagesPassed}/6 WITNESS | $nativeLabel",
+            statusBanner = "v1.5 | SQLite ${stats.sqliteVersion} | ${bootWitness.stagesPassed}/6 WITNESS | $nativeLabel",
             messages = listOf(
                 ChatMessage(
                     id = UUID.randomUUID().toString(),
                     role = "system",
-                    header = "LUMOS POCKET v1.4 INITIALIZED",
-                    body = "Zero-Torch Sovereign Mobile Core online (v1.4 Parity with PC v1.8).\n" +
+                    header = "LUMOS POCKET v1.5 INITIALIZED",
+                    body = "Zero-Torch Sovereign Mobile Core online (v1.5 Parity with PC v1.9).\n" +
                         "• Embedded SQLite: ${stats.sqliteVersion} + Legacy Quarantine + c1 Probe Mode\n" +
                         "• Lenses loaded: ${nodes.listNodes().joinToString(", ")}\n" +
-                        "• v1.4 Tools: WARDENCLYFFE 4-Stage Council | Phone<->PC MAIL | SCIENCE Lab (11 Regulus Sites, ${codexList.size} Codex Theorems, Sabine/RIR, Kerr/Schlieren)\n" +
+                        "• v1.5 Tools: Offline GRIMOIRE (Planetary Hours, Moon Syzygy, 5 Fixed Stars, RHC Seismic, Open Predictions + LAN Live Sync) | WARDENCLYFFE | MAIL | SCIENCE\n" +
                         "• Mobile Presets: Gemma 4 E4B QAT (~3.4 GB) & PrismML Bonsai 27B (~3.9 GB) ready in VAULT\n" +
                         "• RAM Envelope: ${health.availRamMb}/${health.totalRamMb} MB (Rec ctx: ${health.recommendedMaxContext})\n" +
                         "• Crypto & WITNESS: RFC 8439=${if (cryptoOk) "PASS" else "ERR"} | 4-Circuit Syntonic Sync | ${bootWitness.summary}\n" +
                         (if (bootNotes.isNotEmpty()) "• Notes: $bootNotes" else "") +
-                        "• Tap VAULT to import .sqlite/.gguf, MAIL to message PC nodes, or SCIENCE for offline field tools."
+                        "• Tap VAULT for .sqlite/.gguf, GRIMOIRE for offline sky/seismic reading, MAIL for PC nodes, or SCIENCE for field tools."
                 )
             )
         )
@@ -218,7 +219,8 @@ class MainActivity : ComponentActivity() {
                         )
                     },
                     onPullMailboxFromPc = { recipient -> pullMailboxFromPcSync(recipient) },
-                    onSendMailboxToPc = { recipient, body -> sendMailboxToPcSync(recipient, body) }
+                    onSendMailboxToPc = { recipient, body -> sendMailboxToPcSync(recipient, body) },
+                    onPullGrimoireFromPc = { pullGrimoireFromPcSync() }
                 )
             }
         }
@@ -490,6 +492,23 @@ class MainActivity : ComponentActivity() {
                 uiState = uiState.copy(
                     statusBanner = res.message,
                     mailboxPreview = if (res.ok) "[SENT] pocket -> @$recipient: $bodyText\n\n${uiState.mailboxPreview}" else res.message
+                )
+            }
+        }
+    }
+
+    private fun pullGrimoireFromPcSync() {
+        lifecycleScope.launch(Dispatchers.IO) {
+            val res = PocketSyncClient.pullGrimoireFromPc(uiState.pocketSyncUrl, uiState.pocketSyncToken)
+            val summary = if (res.ok && res.payloadJson.isNotBlank()) {
+                PocketGrimoireEngine.formatPcSyncedSummary(res.payloadJson)
+            } else {
+                res.message
+            }
+            withContext(Dispatchers.Main) {
+                uiState = uiState.copy(
+                    grimoirePcSummary = summary,
+                    statusBanner = if (res.ok) "Synced PC Gnostic Grimoire snapshot over LAN." else res.message
                 )
             }
         }

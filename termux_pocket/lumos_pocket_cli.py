@@ -1243,6 +1243,125 @@ def call_local_llm(
 
 
 # ============================================================================
+# 6B. v1.5 OFFLINE GNOSTIC GRIMOIRE & PC LAN SYNC (Zero-Dep Stdlib Math)
+# ============================================================================
+
+_GRIM_PLANETS = ["Saturn", "Jupiter", "Mars", "Sun", "Venus", "Mercury", "Moon"]
+_GRIM_WEEKDAY_RULERS = {0: "Moon", 1: "Mars", 2: "Mercury", 3: "Jupiter", 4: "Venus", 5: "Saturn", 6: "Sun"}
+_GRIM_TONES_HZ = {"Saturn": 147, "Jupiter": 183, "Mars": 105, "Sun": 126, "Venus": 216, "Mercury": 192, "Moon": 174}
+_GRIM_ZODIAC = [
+    ("Aries", "♈"), ("Taurus", "♉"), ("Gemini", "♊"), ("Cancer", "♋"),
+    ("Leo", "♌"), ("Virgo", "♍"), ("Libra", "♎"), ("Scorpio", "♏"),
+    ("Sagittarius", "♐"), ("Capricorn", "♑"), ("Aquarius", "♒"), ("Pisces", "♓"),
+]
+_GRIM_STARS = [
+    ("Regulus", 10.13953, 11.96721),
+    ("Spica", 13.41988, -11.16132),
+    ("Aldebaran", 4.59868, 16.50930),
+    ("Antares", 16.49013, -26.43200),
+    ("Sirius", 6.75248, -16.71611),
+]
+
+
+def pocket_grimoire_reading(lat_deg: float = 29.97526, lon_deg: float = 31.13758, location_name: str = "Great Sphinx of Giza") -> Dict[str, Any]:
+    """100% offline stdlib Gnostic Grimoire reading (Planetary Hours, Moon syzygy, 5 Fixed Stars, RHC Seismic, Predictions)."""
+    import datetime as _dt
+
+    now = _dt.datetime.now(_dt.timezone.utc)
+    jd = (now.timestamp() / 86400.0) + 2440587.5
+    n = jd - 2451545.0
+    sun_lon = (280.460 + 0.9856474 * n + 1.915 * math.sin(math.radians((357.528 + 0.9856003 * n) % 360.0))) % 360.0
+    eps = math.radians(23.439)
+    dec = math.asin(math.sin(eps) * math.sin(math.radians(sun_lon)))
+    lat_r = math.radians(lat_deg)
+    cos_h0 = max(-0.999, min(0.999, (math.sin(math.radians(-0.833)) - math.sin(lat_r) * math.sin(dec)) / (math.cos(lat_r) * math.cos(dec))))
+    half_day_h = math.degrees(math.acos(cos_h0)) / 15.0
+    noon_h = 12.0 - lon_deg / 15.0
+    sr_h = (noon_h - half_day_h) % 24.0
+    ss_h = (noon_h + half_day_h) % 24.0
+
+    # Moon synodic + anomalistic
+    syn = 29.53058867
+    age = (jd - 2451550.2597) % syn
+    phase_pct = round(50.0 * (1.0 - math.cos(2.0 * math.pi * age / syn)), 1)
+    d_syz = min(age, abs(age - syn / 2.0), syn - age)
+    anom = (jd - 2451562.2) % 27.554551
+    dist_km = round(384400.0 - 20905.0 * math.cos(2.0 * math.pi * anom / 27.554551))
+    syz_n = round(max(0.0, min(1.0, 1.0 - d_syz / 3.7)), 3)
+    per_n = round(max(0.0, min(1.0, (406700.0 - dist_km) / (406700.0 - 356500.0))), 3)
+    moon_lon = (sun_lon + (age / syn) * 360.0) % 360.0
+    m_sign, m_glyph = _GRIM_ZODIAC[int(moon_lon // 30) % 12]
+
+    # Current Chaldean planetary hour
+    day_ruler = _GRIM_WEEKDAY_RULERS[now.weekday()]
+    base_idx = _GRIM_PLANETS.index(day_ruler)
+    cur_h = now.hour + now.minute / 60.0
+    if sr_h <= cur_h < ss_h:
+        h_idx = int(12.0 * (cur_h - sr_h) / max(0.5, ss_h - sr_h))
+        phase, num = "day", h_idx + 1
+    else:
+        night_len = (24.0 - (ss_h - sr_h)) if ss_h > sr_h else 12.0
+        elapsed = (cur_h - ss_h) % 24.0
+        h_idx = 12 + min(11, int(12.0 * elapsed / max(0.5, night_len)))
+        phase, num = "night", (h_idx - 12) + 1
+    ruler = _GRIM_PLANETS[(base_idx + h_idx) % 7]
+
+    # 5 Fixed Stars via GMST
+    gmst = (280.46061837 + 360.98564736629 * n) % 360.0
+    lst = (gmst + lon_deg) % 360.0
+    stars_out = {}
+    for sname, ra_h, dec_d in _GRIM_STARS:
+        ha = (lst - ra_h * 15.0) % 360.0
+        ha_s = ha - 360.0 if ha > 180.0 else ha
+        ha_r, dec_r = math.radians(ha_s), math.radians(dec_d)
+        sin_alt = max(-1.0, min(1.0, math.sin(lat_r) * math.sin(dec_r) + math.cos(lat_r) * math.cos(dec_r) * math.cos(ha_r)))
+        alt = math.asin(sin_alt)
+        stars_out[sname] = {
+            "alt_deg": round(math.degrees(alt), 2),
+            "above_horizon": alt > 0.0,
+            "anchor_window": abs(ha_s) <= 15.0,
+        }
+
+    # Offline RHC Seismic baseline
+    cme_i = 0.45 * 0.1 + 0.35 * 0.0 + 0.20 * 0.05
+    atm_p = 1.5 / 9.0
+    tidal = 0.6 * syz_n + 0.4 * per_n
+    crustal_s = 0.5 * tidal + 0.3 * (45.0 / 60.0) + 0.2 * (12.0 / 25.0)
+    gridload = round(100.0 * ((cme_i * atm_p * crustal_s) ** (1.0 / 3.0)), 1)
+    band = "GROUNDED" if gridload < 25 else "CHARGING" if gridload < 50 else "LOADED" if gridload < 70 else "DISCHARGE WATCH"
+
+    delta_reg = (150.14 - sun_lon) % 360.0
+    delta_sol = min((90.0 - sun_lon) % 360.0, (270.0 - sun_lon) % 360.0)
+    return {
+        "ok": True,
+        "version": "1.5-pocket-grimoire",
+        "mode": "offline-airgap",
+        "location": location_name,
+        "planetary_hour": {"ruler": ruler, "phase": phase, "num": num, "tone_hz": _GRIM_TONES_HZ[ruler], "day_ruler": day_ruler},
+        "moon": {"phase_pct": phase_pct, "age_days": round(age, 2), "sign": f"{m_glyph} {m_sign}", "dist_km": dist_km, "syzygy_n": syz_n, "perigee_n": per_n},
+        "cazimi_days": round(delta_reg / 0.9856),
+        "solstice_days": round(delta_sol / 0.9856),
+        "stars": stars_out,
+        "rhc": {"gridload": gridload, "band": band, "cme_i": round(cme_i, 3), "atm_p": round(atm_p, 3), "crustal_s": round(crustal_s, 3)},
+    }
+
+
+def pull_grimoire_from_pc_sync(pc_sync_url: str, psk_token: str) -> Tuple[bool, Dict[str, Any]]:
+    """v1.5 RFC 1918 LAN-locked `GET /grimoire/latest` pull from PC Harness v1.9."""
+    ok_u, reason = validate_endpoint_url(pc_sync_url, allow_lan=True)
+    if not ok_u:
+        return (False, {"error": f"AIR-GAP SSRF BLOCK: {reason}"})
+    url = f"{pc_sync_url.rstrip('/')}/grimoire/latest"
+    req = urllib.request.Request(url, headers={"X-Lumos-Sync-Token": psk_token.strip()}, method="GET")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(req, timeout=15) as resp:
+            return (True, json.loads(resp.read().decode("utf-8")))
+    except Exception as exc:
+        return (False, {"error": str(exc)})
+
+
+# ============================================================================
 # 7. INTERACTIVE TERMUX POCKET REPL
 # ============================================================================
 
@@ -1263,11 +1382,11 @@ def run_repl(args: argparse.Namespace) -> int:
 
     st = store.stats()
     mode_label = "SOVEREIGN-LAN" if allow_lan else "OFFLINE-POCKET"
-    print("┌──(Lumos Pocket — Termux Zero-Torch Edition v1.4)")
+    print("┌──(Lumos Pocket — Termux Zero-Torch Edition v1.5)")
     print(f"├─[FTS5] {st['db_path']} ({st['size_mb']} MB) | Counts: {st['counts']}")
     print(f"├─[LLM ] {mode_label} | {endpoint} | Model: {model}")
     print(f"└─[CORE] Lens: {active_lens} | URE-VM Tick: {vm.tick:03d}/370 | L={LION_CONSTANT}")
-    print("Commands: /lens <name>, /council [--wardenclyffe|--nodes a,b,c] <q>, /mail [pull|send], /science [sites|sabine|rir|kerr|schlieren], /models, /cite [n], /dream, /alias <op>, /witness, /note <text>, /sync-push <url> <tok>, /compact, /verify, /status, /quit\n")
+    print("Commands: /grimoire [--pull-pc <url> <tok>], /lens <name>, /council [--wardenclyffe|--nodes a,b,c] <q>, /mail [pull|send], /science [sites|sabine|rir|kerr|schlieren], /models, /cite [n], /dream, /alias <op>, /witness, /note <text>, /sync-push <url> <tok>, /compact, /verify, /status, /quit\n")
 
     try:
         while True:
@@ -1369,6 +1488,14 @@ def run_repl(args: argparse.Namespace) -> int:
                     print(json.dumps({"ok": ok_m, **dat_m}, indent=2))
                 else:
                     print("Usage: /mail pull <pc_sync_url> <token> [node] | /mail send <pc_sync_url> <token> <to_node> <message>")
+                continue
+            if line.startswith("/grimoire"):
+                parts = line.split()
+                if len(parts) >= 4 and parts[1].lower() == "--pull-pc":
+                    ok_g, dat_g = pull_grimoire_from_pc_sync(parts[2], parts[3])
+                    print(json.dumps({"ok": ok_g, **dat_g}, indent=2))
+                else:
+                    print(json.dumps(pocket_grimoire_reading(), indent=2, ensure_ascii=False))
                 continue
             if line.startswith("/science"):
                 parts = line.split()
